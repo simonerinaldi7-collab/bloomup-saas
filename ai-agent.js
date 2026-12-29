@@ -1,6 +1,6 @@
 // =========================================================================
-// 🤖 VAIMUP AUTONOMOUS AGENT v3.1 - NATIVE FUNCTION CALLING & META-TOOLS
-// Architettura Multi-Step Agentic Loop con Zero Hardcoding & Zero Allucinazioni
+// 🤖 VAIMUP AUTONOMOUS AGENT v3.2 - ULTRA-FAST GEMINI HELIUM & PARALLEL TOOLS
+// Multi-Step Agentic Loop con Cache di Turno, Short-Circuit HITL & Zero Hardcoding
 // =========================================================================
 
 if (!window._aiChatHistory) {
@@ -17,39 +17,32 @@ if (!window._aiAgentContext) {
     };
 }
 
+// Cache effimera valida solo per il singolo turno (evita letture duplicate su Dexie/Supabase)
+let _activeTurnTableCache = null;
+
+async function cachedGetAll(table) {
+    if (_activeTurnTableCache && _activeTurnTableCache.has(table)) {
+        return _activeTurnTableCache.get(table);
+    }
+    const data = await window.universalQuery({ action: 'GET_ALL', table }) || [];
+    if (_activeTurnTableCache) {
+        _activeTurnTableCache.set(table, data);
+    }
+    return data;
+}
+
 // -------------------------------------------------------------------------
 // 1. KNOWLEDGE BASE OPERATIVA & GUIDE PROCEDURALI
 // -------------------------------------------------------------------------
-window.VAIMUP_APP_MANUAL = `
-MANUALE OPERATIVO VAIMUP (FUNZIONALITÀ E PERCORSI REALI):
-1. STORNO DI CASSA (VENDITE):
-   - Percorso: Menu laterale -> "📈 Report Vendite" (sezione Gestione & Analisi).
-   - Procedura: individua la riga con i filtri (data, cliente, prodotto, venditore) e clicca il pulsante rosso "Storna" a destra.
-   - Effetti automatici (VOID_SALE): ripristina giacenze e lotti FIFO (anche consumabili servizi) ed elimina l'incasso dal bilancio. Non si possono stornare vendite dalla chat AI per sicurezza contabile.
-2. CARICO MAGAZZINO & LOTTI FIFO:
-   - Percorso: Menu laterale -> "📦 Magazzino Prodotti".
-   - Modalità rapida barcode: pulsante verde "⚡ Scan & Carico" (pistola laser o fotocamera smartphone, supporta anche scarico uso interno/rotture).
-   - Modalità manuale: icona "📦" nella riga del prodotto. Genera un lotto FIFO in stock_lots e registra la spesa a bilancio se prodotto di proprietà.
-3. LISTINO SERVIZI & CONSUMABILI:
-   - Percorso: Menu laterale -> "✂️ Listino Servizi".
-   - I prezzi storici e attuali vivono in price_history (inventory non ha colonna price su cloud).
-   - Icona "📦" sul servizio associa i materiali consumabili scaricati automaticamente alla vendita.
-4. PACCHETTI & CARNET:
-   - Configurazione: "🎁 Pacchetti & Carnet" -> "+ Nuovo Pacchetto" (supporta condivisione Multi-Salon e split ricavi % o €).
-   - Vendita/Rate: in "🛒 Cassa & POS" selezionando cliente e pacchetto (acconti, rate residue, scadenza).
-   - Riscatto seduta: aprendo un appuntamento in Agenda per quel cliente appare il box "🎁 Pacchetto Attivo", che scala 1 seduta a € 0.00.
-5. SPAZI & COWORKING (POSTAZIONI CONDIVISE):
-   - Percorso: "🏢 Spazi & Coworking" (Giorno/Settimana, blocco atomico anti-overbooking, privacy GDPR tra saloni).
-6. PRINT STUDIO & SOCIAL CONTENT STUDIO:
-   - Stampa Listini & Cartelli QR: "🖨️ Stampa & Listini" (A4, A5, A3, Poster 50x70, temi, logo, QR self-booking).
-   - Social Studio: "📱 Social Content Studio" (Story 9:16, Post 4:5, Post 1:1, Prima & Dopo con zoom/pan, template promozionali).
-7. BOOKING ONLINE (SELF-BOOKING 24/7):
-   - Attivazione: "⚙️ Configurazione" -> scheda "🌐 Booking & Broadcast".
-   - I clienti prenotano dal link (?book=SALON_ID) o QR Code senza scaricare app.
-8. IMPORTAZIONE DATI & TURNI STAFF:
-   - Migrazione: "🚀 Migrazione Dati" (Treatwell, Fresha, Excel, CSV).
-   - Orari & Turni: "🕒 Orari & Turni Staff" (fasce mattina/pomeriggio, pause pranzo automatiche, giorni di riposo).
-`;
+window.VAIMUP_APP_MANUAL = `FUNZIONALITÀ VAIMUP (PERCORSI):
+- Storno vendita: "📈 Report Vendite" -> pulsante rosso "Storna" (ripristina FIFO e consumabili; non eseguibile da chat).
+- Carico FIFO: "📦 Magazzino Prodotti" -> "⚡ Scan & Carico" (barcode/camera) o icona "📦" su riga prodotto.
+- Prezzi e consumabili: listini storici in price_history (inventory non ha colonna price su cloud); icona "📦" su "✂️ Listino Servizi".
+- Pacchetti/Carnet: "🎁 Pacchetti & Carnet" -> vendita/rate in Cassa POS -> riscatto seduta a €0.00 in Agenda.
+- Spazi Coworking: "🏢 Spazi & Coworking" (blocco atomico anti-overbooking, privacy GDPR).
+- Stampa & Social: "🖨️ Stampa & Listini" (A4/A5/A3/50x70, QR) e "📱 Social Content Studio".
+- Booking Online 24/7: "⚙️ Configurazione" -> "🌐 Booking & Broadcast" (?book=SALON_ID, senza app).
+- Migrazione & Turni: "🚀 Migrazione Dati" (CSV/Excel/Treatwell/Fresha) e "🕒 Orari & Turni Staff".`;
 
 function getDeterministicAppGuide(query) {
     const q = (query || '').toLowerCase().trim();
@@ -58,21 +51,18 @@ function getDeterministicAppGuide(query) {
 
     if (q.includes('storn') || (q.includes('annulla') && q.includes('vendit')) || (q.includes('cancella') && q.includes('scontrin'))) {
         return `🛒 <b>Guida Ufficiale: Come Effettuare uno Storno di Cassa</b><br><br>` +
-            `In VaiMUp lo storno è una procedura protetta con <b>effetto retroattivo automatico e completo</b>:<br><br>` +
-            `1. <b>Apri il Report:</b> Nel menu laterale clicca su <b>"📈 Report Vendite"</b> (sezione <i>Gestione & Analisi</i>).<br>` +
-            `2. <b>Individua la Vendita:</b> Usa i filtri in alto (Cliente, Prodotto, Venditore o Date).<br>` +
-            `3. <b>Premi "Storna":</b> All'estrema destra della riga, clicca sul pulsante rosso <b>"Storna"</b> e conferma.<br><br>` +
-            `✨ <b>Effetti automatici in background:</b><br>` +
-            `• Ripristina istantaneamente giacenze e lotti FIFO (inclusi i consumabili dei servizi).<br>` +
-            `• Annulla l'incasso dal bilancio e ricalcola i margini netti reali.`;
+            `1. Nel menu laterale apri <b>"📈 Report Vendite"</b> (sezione <i>Gestione & Analisi</i>).<br>` +
+            `2. Filtra la vendita (Data, Cliente, Prodotto o Venditore).<br>` +
+            `3. Clicca su <b>"Storna"</b> a destra e conferma.<br><br>` +
+            `✨ Ripristina automaticamente giacenze, lotti FIFO (anche consumabili) e ricalcola il bilancio.`;
     }
 
     if (q.includes('carico') && (q.includes('magazzino') || q.includes('merce') || q.includes('fifo') || q.includes('prodotto'))) {
-        return `📦 <b>Guida Ufficiale: Carico Merce con Tracciamento Lotti FIFO</b><br><br>` +
-            `1. <b>Vai al Magazzino:</b> Dal menu laterale apri <b>"📦 Magazzino Prodotti"</b>.<br>` +
-            `2. <b>Modalità Rapida Barcode:</b> Clicca su <b>"⚡ Scan & Carico"</b> in alto (pistola laser o fotocamera 📷), inserisci quantità e costo totale.<br>` +
-            `3. <b>Carico da Tabella:</b> Nella riga del prodotto clicca sull'icona <b>"📦"</b>, indica quantità e spesa complessiva e conferma.<br><br>` +
-            `✨ Il sistema crea un lotto FIFO storico e, per i prodotti di proprietà, registra automaticamente la spesa a bilancio.`;
+        return `📦 <b>Guida Ufficiale: Carico Merce con Lotti FIFO</b><br><br>` +
+            `1. Apri <b>"📦 Magazzino Prodotti"</b>.<br>` +
+            `2. Clicca <b>"⚡ Scan & Carico"</b> (laser/fotocamera) oppure l'icona <b>"📦"</b> sulla riga del prodotto.<br>` +
+            `3. Inserisci quantità e costo totale e conferma.<br><br>` +
+            `✨ Crea il lotto FIFO storico e, se di proprietà, registra la spesa a bilancio.`;
     }
 
     return null;
@@ -192,6 +182,13 @@ function formatAiMarkdownToHtml(text) {
     return out;
 }
 
+function updateLiveLoaderStatus(statusText) {
+    const loaders = document.querySelectorAll('[id^="ai-loader-"], [id^="drawer-loader-"]');
+    loaders.forEach(el => {
+        el.innerHTML = `🤖 <i>${escapeHtml(statusText)}</i>`;
+    });
+}
+
 function getCleanPersistedHistory() {
     if (!Array.isArray(window._aiChatHistory)) window._aiChatHistory = [];
     const clean = [];
@@ -206,7 +203,7 @@ function getCleanPersistedHistory() {
             clean.push({ role, content: text });
         }
     }
-    let sliced = clean.slice(-10);
+    let sliced = clean.slice(-8);
     while (sliced.length > 0 && sliced[0].role !== 'user') {
         sliced.shift();
     }
@@ -263,46 +260,23 @@ function isProtectedSettingKey(key) {
 const GEMINI_FUNCTION_DECLARATIONS = [
     {
         name: "query_data",
-        description: "Interroga qualsiasi tabella del database locale del salone (multi-tenant). Supporta filtri strutturati, ricerca testuale fuzzy, intervalli data, ordinamento e aggregazioni dinamiche (count, sum, avg, min, max, group_by). Su stock_lots arricchisce ogni lotto con product_name, total_lot_cost (initial_qty * unit_cost) e remaining_lot_value.",
+        description: "Interroga qualsiasi tabella del database locale del salone. Supporta filtri, ricerca fuzzy, intervalli date, ordinamento e aggregazioni (count, sum, avg, min, max, group_by). Su stock_lots arricchisce con product_name e total_lot_cost.",
         parameters: {
             type: "OBJECT",
             properties: {
-                table: {
-                    type: "STRING",
-                    description: "Nome esatto della tabella da interrogare.",
-                    enum: READABLE_TABLES
-                },
-                search_text: {
-                    type: "STRING",
-                    description: "Testo libero / nome parziale da cercare (token matching fuzzy su nomi clienti, servizi, prodotti, note, spese, ecc.)."
-                },
-                date_from: {
-                    type: "STRING",
-                    description: "Data iniziale inclusa in formato YYYY-MM-DD."
-                },
-                date_to: {
-                    type: "STRING",
-                    description: "Data finale inclusa in formato YYYY-MM-DD."
-                },
-                exclude_blocks: {
-                    type: "BOOLEAN",
-                    description: "Valido su appointments: se true (default) esclude i blocchi tecnici 'Pausa Pranzo' e 'Chiusura / Ferie'."
-                },
-                enrich_prices: {
-                    type: "BOOLEAN",
-                    description: "Valido su inventory: se true (default) allega current_price, current_cost e real_stock."
-                },
+                table: { type: "STRING", enum: READABLE_TABLES },
+                search_text: { type: "STRING" },
+                date_from: { type: "STRING", description: "YYYY-MM-DD" },
+                date_to: { type: "STRING", description: "YYYY-MM-DD" },
+                exclude_blocks: { type: "BOOLEAN" },
+                enrich_prices: { type: "BOOLEAN" },
                 filters: {
                     type: "ARRAY",
-                    description: "Elenco di filtri AND aggiuntivi.",
                     items: {
                         type: "OBJECT",
                         properties: {
                             field: { type: "STRING" },
-                            op: {
-                                type: "STRING",
-                                enum: ["eq", "neq", "gt", "gte", "lt", "lte", "contains", "starts_with", "fuzzy_name", "in"]
-                            },
+                            op: { type: "STRING", enum: ["eq", "neq", "gt", "gte", "lt", "lte", "contains", "starts_with", "fuzzy_name", "in"] },
                             value: { type: "STRING" }
                         },
                         required: ["field", "op", "value"]
@@ -310,23 +284,13 @@ const GEMINI_FUNCTION_DECLARATIONS = [
                 },
                 order_by: { type: "STRING" },
                 order_dir: { type: "STRING", enum: ["asc", "desc"] },
-                limit: { type: "INTEGER", description: "Max righe restituite (default 25, max 60)." },
+                limit: { type: "INTEGER" },
                 aggregation: {
                     type: "OBJECT",
-                    description: "Calcolo deterministico aggregato senza limiti di troncamento.",
                     properties: {
-                        group_by: {
-                            type: "STRING",
-                            description: "Campo di raggruppamento ('day_of_week', 'month', 'date', 'hour', 'assigned_user', 'payment_method', 'type', 'service', 'item_name', 'customer_name', 'product_name', o 'ALL')."
-                        },
-                        metric: {
-                            type: "STRING",
-                            enum: ["count", "sum", "avg", "min", "max"]
-                        },
-                        metric_field: {
-                            type: "STRING",
-                            description: "Campo numerico (es. 'total', 'amount', 'price', 'salon_revenue', 'real_stock', 'total_lot_cost', 'initial_qty')."
-                        }
+                        group_by: { type: "STRING" },
+                        metric: { type: "STRING", enum: ["count", "sum", "avg", "min", "max"] },
+                        metric_field: { type: "STRING" }
                     },
                     required: ["metric"]
                 }
@@ -336,39 +300,26 @@ const GEMINI_FUNCTION_DECLARATIONS = [
     },
     {
         name: "run_business_analytics",
-        description: "Esegue analisi ufficiali VaiMUp (margini reali, volumi, RFM, cross-selling, bilancio mensile, report vendite, stagionalità) e simulazioni What-If deterministiche (WHAT_IF_PRICE_CHANGE, WHAT_IF_BREAK_EVEN, WHAT_IF_STAFF_SATURATION, WHAT_IF_BULK_PURCHASE per analizzare gli acquisti prodotti da fornitore e simulare l'acquisto in blocco a inizio anno a importo/prezzo/sconto X).",
+        description: "Esegue analisi ufficiali (margini reali, volumi, RFM, cross-selling, bilancio mensile, report vendite, stagionalità) e simulazioni What-If (WHAT_IF_PRICE_CHANGE, WHAT_IF_BULK_PURCHASE per analisi acquisti prodotti da fornitore/carico unico a inizio anno, WHAT_IF_BREAK_EVEN, WHAT_IF_STAFF_SATURATION).",
         parameters: {
             type: "OBJECT",
             properties: {
                 analysis_type: {
                     type: "STRING",
                     enum: [
-                        "GET_MARGIN_INSIGHTS",
-                        "GET_VOLUME_INSIGHTS",
-                        "GET_MONTHLY_BALANCE",
-                        "GET_SEASONAL_INSIGHTS",
-                        "GET_CROSS_SELLING",
-                        "GET_RFM_ANALYSIS",
-                        "GET_SALES_REPORT",
-                        "GET_CUSTOMER_INSIGHTS",
-                        "GET_CURRENT_PRICE",
-                        "GET_HISTORY",
-                        "GET_CONSUMABLES_BY_SERVICE",
-                        "WHAT_IF_PRICE_CHANGE",
-                        "WHAT_IF_BULK_PURCHASE",
-                        "WHAT_IF_BREAK_EVEN",
-                        "WHAT_IF_STAFF_SATURATION"
+                        "GET_MARGIN_INSIGHTS", "GET_VOLUME_INSIGHTS", "GET_MONTHLY_BALANCE",
+                        "GET_SEASONAL_INSIGHTS", "GET_CROSS_SELLING", "GET_RFM_ANALYSIS",
+                        "GET_SALES_REPORT", "GET_CUSTOMER_INSIGHTS", "GET_CURRENT_PRICE",
+                        "GET_HISTORY", "GET_CONSUMABLES_BY_SERVICE", "WHAT_IF_PRICE_CHANGE",
+                        "WHAT_IF_BULK_PURCHASE", "WHAT_IF_BREAK_EVEN", "WHAT_IF_STAFF_SATURATION"
                     ]
                 },
-                start_date: { type: "STRING", description: "Data inizio YYYY-MM-DD (opzionale)." },
-                end_date: { type: "STRING", description: "Data fine YYYY-MM-DD (opzionale)." },
-                name_filter: { type: "STRING", description: "Filtro testuale su prodotto/cliente (opzionale)." },
-                target_id: { type: "STRING", description: "ID articolo/servizio." },
-                what_if_target: {
-                    type: "STRING",
-                    description: "Per WHAT_IF_PRICE_CHANGE: nome articolo, 'margin_below', 'highest_margin', 'highest_volume', 'all_services', 'all_products'. Per WHAT_IF_BULK_PURCHASE: nome prodotto (o 'ALL')."
-                },
-                what_if_value: { type: "NUMBER", description: "Valore numerico dell'ipotesi (es. 10 per 10€ o 10%)." },
+                start_date: { type: "STRING" },
+                end_date: { type: "STRING" },
+                name_filter: { type: "STRING" },
+                target_id: { type: "STRING" },
+                what_if_target: { type: "STRING" },
+                what_if_value: { type: "NUMBER" },
                 what_if_unit: { type: "STRING", enum: ["percent", "euro"] },
                 margin_threshold_pct: { type: "NUMBER" }
             },
@@ -377,31 +328,31 @@ const GEMINI_FUNCTION_DECLARATIONS = [
     },
     {
         name: "check_scheduling_constraints",
-        description: "Verifica turni lavorativi (operator_schedules), pause pranzo, chiusure/ferie, sovrapposizioni agenda (appointments) ed eventuale disponibilità cabina (workstation_bookings).",
+        description: "Verifica turni lavorativi, pause pranzo, chiusure/ferie, sovrapposizioni agenda ed eventuale disponibilità cabina.",
         parameters: {
             type: "OBJECT",
             properties: {
-                date: { type: "STRING", description: "Data YYYY-MM-DD." },
-                start_time: { type: "STRING", description: "Orario inizio HH:MM." },
-                end_time: { type: "STRING", description: "Orario fine HH:MM (opzionale)." },
-                operator: { type: "STRING", description: "Username operatore." },
-                workstation_id: { type: "STRING", description: "ID postazione fisica (opzionale)." },
-                exclude_appointment_id: { type: "STRING", description: "ID appuntamento da escludere in modifica (opzionale)." }
+                date: { type: "STRING" },
+                start_time: { type: "STRING" },
+                end_time: { type: "STRING" },
+                operator: { type: "STRING" },
+                workstation_id: { type: "STRING" },
+                exclude_appointment_id: { type: "STRING" }
             },
             required: ["date", "start_time"]
         }
     },
     {
         name: "propose_write_operation",
-        description: "Prepara (SENZA eseguire subito) INSERT, UPDATE o DELETE su qualsiasi tabella operativa consentita con conferma Human-In-The-Loop. Gestisce le tabelle correlate (inventory -> price_history + stock_lots; appointments -> workstation_bookings / pacchetti).",
+        description: "Prepara (SENZA eseguire subito) INSERT, UPDATE o DELETE su qualsiasi tabella consentita con conferma HITL.",
         parameters: {
             type: "OBJECT",
             properties: {
                 action: { type: "STRING", enum: ["INSERT", "UPDATE", "DELETE"] },
                 table: { type: "STRING", enum: WRITABLE_TABLES },
-                record_id: { type: "STRING", description: "ID esatto (obbligatorio per UPDATE e DELETE)." },
-                fields_json: { type: "STRING", description: "JSON serializzato con i campi da inserire o modificare." },
-                reason: { type: "STRING", description: "Breve spiegazione per il titolare." }
+                record_id: { type: "STRING" },
+                fields_json: { type: "STRING" },
+                reason: { type: "STRING" }
             },
             required: ["action", "table"]
         }
@@ -441,22 +392,11 @@ function fuzzyTokensMatch(haystack, query) {
 }
 
 function buildSearchableTextForRow(table, row, customersMap) {
-    if (table === 'customers') {
-        return `${row.first_name || ''} ${row.last_name || ''} ${row.last_name || ''} ${row.first_name || ''} ${row.phone || ''} ${row.email || ''} ${row.notes || ''}`;
-    }
-    if (table === 'appointments') {
-        return `${row.cust_name || ''} ${row.service || ''} ${row.assigned_user || ''} ${row.notes || ''} ${row.date || ''} ${row.time || ''}`;
-    }
-    if (table === 'inventory') {
-        return `${row.name || ''} ${row.type || ''} ${row.model || ''} ${row.barcode || ''} ${row.size || ''} ${row.location || ''}`;
-    }
-    if (table === 'stock_lots') {
-        return `${row.product_name || ''} ${row.product_id || ''} ${row.created_at || ''}`;
-    }
-    if (table === 'sales') {
-        const cName = customersMap.get(String(row.cust_id || '').trim()) || row.cust_id || '';
-        return `${cName} ${row.payment_method || ''} ${row.created_by || ''} ${row.date || ''}`;
-    }
+    if (table === 'customers') return `${row.first_name || ''} ${row.last_name || ''} ${row.last_name || ''} ${row.first_name || ''} ${row.phone || ''} ${row.email || ''} ${row.notes || ''}`;
+    if (table === 'appointments') return `${row.cust_name || ''} ${row.service || ''} ${row.assigned_user || ''} ${row.notes || ''} ${row.date || ''} ${row.time || ''}`;
+    if (table === 'inventory') return `${row.name || ''} ${row.type || ''} ${row.model || ''} ${row.barcode || ''} ${row.size || ''} ${row.location || ''}`;
+    if (table === 'stock_lots') return `${row.product_name || ''} ${row.product_id || ''} ${row.created_at || ''}`;
+    if (table === 'sales') return `${customersMap.get(String(row.cust_id || '').trim()) || row.cust_id || ''} ${row.payment_method || ''} ${row.created_by || ''} ${row.date || ''}`;
     if (table === 'sale_items') return `${row.item_name || ''}`;
     if (table === 'expenses') return `${row.description || ''} ${row.date || ''}`;
     if (table === 'suppliers') return `${row.name || ''} ${row.contact_person || ''} ${row.phone || ''} ${row.email || ''} ${row.notes || ''}`;
@@ -477,9 +417,7 @@ function matchFilterCondition(rowVal, op, targetValStr) {
     const tvNum = (typeof parsedTarget === 'number') ? parsedTarget : null;
 
     if (op === 'eq') {
-        if (typeof parsedTarget === 'boolean') {
-            return (rowVal === true || rowVal === 1 || rowVal === '1' || rowVal === 'true') === parsedTarget;
-        }
+        if (typeof parsedTarget === 'boolean') return (rowVal === true || rowVal === 1 || rowVal === '1' || rowVal === 'true') === parsedTarget;
         if (rvNum !== null && tvNum !== null) return rvNum === tvNum;
         return String(rowVal ?? '').trim().toLowerCase() === String(targetValStr ?? '').trim().toLowerCase();
     }
@@ -501,18 +439,22 @@ function matchFilterCondition(rowVal, op, targetValStr) {
 }
 
 async function getEnrichedInventoryData() {
+    if (_activeTurnTableCache && _activeTurnTableCache.has('__enriched_inventory')) {
+        return _activeTurnTableCache.get('__enriched_inventory');
+    }
+
     const [inventory, priceHistory, stockLots, suppliers] = await Promise.all([
-        window.universalQuery({ action: 'GET_ALL', table: 'inventory' }),
-        window.universalQuery({ action: 'GET_ALL', table: 'price_history' }),
-        window.universalQuery({ action: 'GET_ALL', table: 'stock_lots' }),
-        window.universalQuery({ action: 'GET_ALL', table: 'suppliers' })
+        cachedGetAll('inventory'),
+        cachedGetAll('price_history'),
+        cachedGetAll('stock_lots'),
+        cachedGetAll('suppliers')
     ]);
 
     const nowIso = new Date().toISOString();
-    const suppMap = new Map((suppliers || []).map(s => [String(s.id), s.name]));
+    const suppMap = new Map(suppliers.map(s => [String(s.id), s.name]));
 
-    return (inventory || []).map(item => {
-        const itemPh = (priceHistory || []).filter(ph => String(ph.product_id) === String(item.id));
+    const enriched = inventory.map(item => {
+        const itemPh = priceHistory.filter(ph => String(ph.product_id) === String(item.id));
         let activePh = itemPh.find(ph => {
             const from = ph.date_from || '1900-01-01T00:00:00.000Z';
             const to = ph.date_to || '9999-12-31T23:59:59.999Z';
@@ -523,7 +465,7 @@ async function getEnrichedInventoryData() {
             activePh = itemPh[0];
         }
 
-        const prodLots = (stockLots || []).filter(l => String(l.product_id) === String(item.id));
+        const prodLots = stockLots.filter(l => String(l.product_id) === String(item.id));
         const lotsRemaining = prodLots.reduce((acc, l) => acc + (parseFloat(l.qty_remaining) || 0), 0);
         const realStock = (item.type === 'prodotto' && prodLots.length > 0) ? lotsRemaining : (parseFloat(item.stock) || 0);
 
@@ -535,6 +477,9 @@ async function getEnrichedInventoryData() {
             supplier_name: item.supplier_id ? (suppMap.get(String(item.supplier_id)) || null) : null
         };
     });
+
+    if (_activeTurnTableCache) _activeTurnTableCache.set('__enriched_inventory', enriched);
+    return enriched;
 }
 
 async function metaTool_query_data(params = {}) {
@@ -547,12 +492,9 @@ async function metaTool_query_data(params = {}) {
     if (table === 'inventory' && params.enrich_prices !== false) {
         rows = await getEnrichedInventoryData();
     } else if (table === 'stock_lots') {
-        const [lots, inventory] = await Promise.all([
-            window.universalQuery({ action: 'GET_ALL', table: 'stock_lots' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'inventory' })
-        ]);
-        const invMap = new Map((inventory || []).map(i => [String(i.id), i]));
-        rows = (lots || []).map(l => {
+        const [lots, inventory] = await Promise.all([cachedGetAll('stock_lots'), cachedGetAll('inventory')]);
+        const invMap = new Map(inventory.map(i => [String(i.id), i]));
+        rows = lots.map(l => {
             const initQty = parseFloat(l.initial_qty) || 0;
             const remQty = parseFloat(l.qty_remaining) || 0;
             const unitCost = parseFloat(l.unit_cost) || 0;
@@ -565,13 +507,11 @@ async function metaTool_query_data(params = {}) {
             };
         });
     } else {
-        rows = await window.universalQuery({ action: 'GET_ALL', table }) || [];
+        rows = await cachedGetAll(table);
     }
 
     if (table === 'users') {
-        rows = rows.map(u => ({
-            id: u.id, salon_id: u.salon_id, username: u.username, role: u.role, color: u.color, status: u.status
-        }));
+        rows = rows.map(u => ({ id: u.id, salon_id: u.salon_id, username: u.username, role: u.role, color: u.color, status: u.status }));
     } else if (table === 'settings') {
         rows = rows.filter(s => !isProtectedSettingKey(s.key));
     }
@@ -580,18 +520,15 @@ async function metaTool_query_data(params = {}) {
         rows = rows.filter(a => {
             const cust = String(a.cust_name || '').toLowerCase();
             const srv = String(a.service || '').toLowerCase();
-            const isBlock = cust.includes('pausa') || cust.includes('pranzo') || srv.includes('pausa') || srv.includes('pranzo') ||
-                            cust.includes('chiusura') || cust.includes('ferie') || srv.includes('chiusura') || srv.includes('ferie');
-            return !isBlock;
+            return !(cust.includes('pausa') || cust.includes('pranzo') || srv.includes('pausa') || srv.includes('pranzo') ||
+                     cust.includes('chiusura') || cust.includes('ferie') || srv.includes('chiusura') || srv.includes('ferie'));
         });
     }
 
     let customersMap = new Map();
     if (table === 'sales' || table === 'customer_packages' || (table === 'appointments' && params.search_text)) {
-        const custs = await window.universalQuery({ action: 'GET_ALL', table: 'customers' }) || [];
-        custs.forEach(c => {
-            customersMap.set(String(c.id).trim(), `${c.first_name || ''} ${c.last_name || ''}`.trim());
-        });
+        const custs = await cachedGetAll('customers');
+        custs.forEach(c => customersMap.set(String(c.id).trim(), `${c.first_name || ''} ${c.last_name || ''}`.trim()));
     }
 
     if (table === 'customers') {
@@ -657,13 +594,11 @@ async function metaTool_query_data(params = {}) {
             if (!buckets.has(key)) buckets.set(key, { key, count: 0, sum: 0, min: null, max: null });
             const b = buckets.get(key);
             const num = parseFloat(r[metricField]) || 0;
-            b.count += 1;
-            b.sum += num;
+            b.count += 1; b.sum += num;
             b.min = (b.min === null) ? num : Math.min(b.min, num);
             b.max = (b.max === null) ? num : Math.max(b.max, num);
 
-            overallCount += 1;
-            overallSum += num;
+            overallCount += 1; overallSum += num;
             overallMin = (overallMin === null) ? num : Math.min(overallMin, num);
             overallMax = (overallMax === null) ? num : Math.max(overallMax, num);
         }
@@ -683,15 +618,7 @@ async function metaTool_query_data(params = {}) {
         else if (metric === 'min') overallVal = overallMin !== null ? Number(overallMin.toFixed(2)) : 0;
         else if (metric === 'max') overallVal = overallMax !== null ? Number(overallMax.toFixed(2)) : 0;
 
-        return {
-            table,
-            total_matched_records: rows.length,
-            metric,
-            metric_field: metric === 'count' ? null : metricField,
-            group_by: groupBy,
-            overall_value: overallVal,
-            groups: groups.slice(0, 40)
-        };
+        return { table, total_matched_records: rows.length, metric, metric_field: metric === 'count' ? null : metricField, group_by: groupBy, overall_value: overallVal, groups: groups.slice(0, 35) };
     }
 
     const orderBy = params.order_by || (table === 'appointments' || table === 'sales' || table === 'expenses' ? 'date' : (table === 'stock_lots' ? 'created_at' : null));
@@ -699,18 +626,14 @@ async function metaTool_query_data(params = {}) {
     if (orderBy) {
         rows.sort((a, b) => {
             const va = a[orderBy], vb = b[orderBy];
-            let cmp = 0;
-            if (typeof va === 'number' && typeof vb === 'number') cmp = va - vb;
-            else {
-                const sa = String(va ?? '') + (orderBy === 'date' && a.time ? ` ${a.time}` : '');
-                const sb = String(vb ?? '') + (orderBy === 'date' && b.time ? ` ${b.time}` : '');
-                cmp = sa.localeCompare(sb);
-            }
+            let cmp = (typeof va === 'number' && typeof vb === 'number')
+                ? (va - vb)
+                : (String(va ?? '') + (orderBy === 'date' && a.time ? ` ${a.time}` : '')).localeCompare(String(vb ?? '') + (orderBy === 'date' && b.time ? ` ${b.time}` : ''));
             return orderDir === 'desc' ? -cmp : cmp;
         });
     }
 
-    const limit = Math.min(Math.max(parseInt(params.limit, 10) || 25, 1), 60);
+    const limit = Math.min(Math.max(parseInt(params.limit, 10) || 20, 1), 60);
     const sliced = rows.slice(0, limit);
 
     if (table === 'customers' && sliced.length === 1) {
@@ -724,13 +647,7 @@ async function metaTool_query_data(params = {}) {
         }
     }
 
-    return {
-        table,
-        total_matched: rows.length,
-        returned_count: sliced.length,
-        truncated: rows.length > sliced.length,
-        records: sliced
-    };
+    return { table, total_matched: rows.length, returned_count: sliced.length, truncated: rows.length > sliced.length, records: sliced };
 }
 
 async function metaTool_run_business_analytics(params = {}) {
@@ -741,24 +658,16 @@ async function metaTool_run_business_analytics(params = {}) {
     if (type === 'GET_MARGIN_INSIGHTS') {
         const raw = await window.universalQuery({ action: 'GET_MARGIN_INSIGHTS', data: { startDate, endDate } }) || [];
         const enriched = raw.map(m => {
-            const rev = parseFloat(m.total_revenue) || 0;
-            const margin = parseFloat(m.total_margin) || 0;
-            const sold = parseFloat(m.total_sold) || 0;
-            return {
-                ...m,
-                avg_unit_revenue: sold > 0 ? Number((rev / sold).toFixed(2)) : 0,
-                margin_pct: rev > 0 ? Number(((margin / rev) * 100).toFixed(1)) : 0
-            };
+            const rev = parseFloat(m.total_revenue) || 0, margin = parseFloat(m.total_margin) || 0, sold = parseFloat(m.total_sold) || 0;
+            return { ...m, avg_unit_revenue: sold > 0 ? Number((rev / sold).toFixed(2)) : 0, margin_pct: rev > 0 ? Number(((margin / rev) * 100).toFixed(1)) : 0 };
         });
-        const filtered = params.name_filter
-            ? enriched.filter(x => String(x.item_name || '').toLowerCase().includes(params.name_filter.toLowerCase()))
-            : enriched;
-        return { analysis_type: type, start_date: startDate, end_date: endDate, count: filtered.length, items: filtered.slice(0, 40) };
+        const filtered = params.name_filter ? enriched.filter(x => String(x.item_name || '').toLowerCase().includes(params.name_filter.toLowerCase())) : enriched;
+        return { analysis_type: type, start_date: startDate, end_date: endDate, count: filtered.length, items: filtered.slice(0, 35) };
     }
 
     if (type === 'GET_VOLUME_INSIGHTS') {
         const raw = await window.universalQuery({ action: 'GET_VOLUME_INSIGHTS', data: { startDate, endDate } }) || [];
-        return { analysis_type: type, start_date: startDate, end_date: endDate, count: raw.length, items: raw.slice(0, 40) };
+        return { analysis_type: type, start_date: startDate, end_date: endDate, count: raw.length, items: raw.slice(0, 35) };
     }
 
     if (type === 'GET_MONTHLY_BALANCE') {
@@ -774,18 +683,13 @@ async function metaTool_run_business_analytics(params = {}) {
 
     if (type === 'GET_SEASONAL_INSIGHTS') {
         const raw = await window.universalQuery({ action: 'GET_SEASONAL_INSIGHTS' }) || [];
-        return { analysis_type: type, count: raw.length, items: raw.slice(0, 50) };
+        return { analysis_type: type, count: raw.length, items: raw.slice(0, 40) };
     }
 
     if (type === 'GET_CROSS_SELLING') {
         const raw = await window.universalQuery({ action: 'GET_CROSS_SELLING' }) || [];
-        const enriched = raw.map(p => ({
-            itemA: p.itemA,
-            itemB: p.itemB,
-            bought_together_count: p.occurrences,
-            confidence_pct: p.totalA > 0 ? Number(((p.occurrences / p.totalA) * 100).toFixed(1)) : 0
-        }));
-        return { analysis_type: type, pairs_count: enriched.length, pairs: enriched.slice(0, 30) };
+        const enriched = raw.map(p => ({ itemA: p.itemA, itemB: p.itemB, bought_together_count: p.occurrences, confidence_pct: p.totalA > 0 ? Number(((p.occurrences / p.totalA) * 100).toFixed(1)) : 0 }));
+        return { analysis_type: type, pairs_count: enriched.length, pairs: enriched.slice(0, 25) };
     }
 
     if (type === 'GET_RFM_ANALYSIS') {
@@ -798,7 +702,7 @@ async function metaTool_run_business_analytics(params = {}) {
             else if (c.frequency > 1) segment = 'Fedele';
             return { ...c, segment };
         }).sort((a, b) => b.monetary - a.monetary);
-        return { analysis_type: type, customers_count: segmented.length, customers: segmented.slice(0, 40) };
+        return { analysis_type: type, customers_count: segmented.length, customers: segmented.slice(0, 35) };
     }
 
     if (type === 'GET_SALES_REPORT') {
@@ -817,24 +721,25 @@ async function metaTool_run_business_analytics(params = {}) {
             return acc;
         }, { total_gross: 0, total_discount: 0, total_final: 0, total_salon_revenue: 0 });
         Object.keys(summary).forEach(k => { summary[k] = Number(summary[k].toFixed(2)); });
-        return { analysis_type: type, total_rows: rows.length, summary, rows: rows.slice(0, 35) };
+        return { analysis_type: type, total_rows: rows.length, summary, rows: rows.slice(0, 30) };
     }
 
     if (type === 'GET_CUSTOMER_INSIGHTS') {
         const raw = await window.universalQuery({ action: 'GET_CUSTOMER_INSIGHTS', data: { startDate, endDate } }) || [];
-        return { analysis_type: type, count: raw.length, customers: raw.slice(0, 40) };
+        return { analysis_type: type, count: raw.length, customers: raw.slice(0, 35) };
     }
 
     if (['GET_CURRENT_PRICE', 'GET_HISTORY', 'GET_CONSUMABLES_BY_SERVICE'].includes(type)) {
         if (!params.target_id) return { error: `Per ${type} è necessario target_id.` };
-        const res = await window.universalQuery({ action: type, id: params.target_id });
-        return { analysis_type: type, target_id: params.target_id, result: res };
+        return { analysis_type: type, target_id: params.target_id, result: await window.universalQuery({ action: type, id: params.target_id }) };
     }
 
-    // SIMULATORE 1: WHAT-IF VARIAZIONE PREZZO DI VENDITA
     if (type === 'WHAT_IF_PRICE_CHANGE') {
-        const marginInsights = await window.universalQuery({ action: 'GET_MARGIN_INSIGHTS', data: { startDate, endDate } }) || [];
-        const inventory = await getEnrichedInventoryData();
+        const [marginInsights, inventory, sales] = await Promise.all([
+            window.universalQuery({ action: 'GET_MARGIN_INSIGHTS', data: { startDate, endDate } }),
+            getEnrichedInventoryData(),
+            cachedGetAll('sales')
+        ]);
         const target = String(params.what_if_target || 'highest_margin');
         const targetLower = target.toLowerCase();
         const val = parseFloat(params.what_if_value);
@@ -842,26 +747,17 @@ async function metaTool_run_business_analytics(params = {}) {
         const unit = params.what_if_unit || 'percent';
         const marginThresh = parseFloat(params.margin_threshold_pct) || 50;
 
-        const sales = await window.universalQuery({ action: 'GET_ALL', table: 'sales' }) || [];
         const validDates = sales.map(s => s.date).filter(d => d && d >= startDate && d <= endDate).sort();
         let monthsSpan = 1;
         if (validDates.length >= 2) {
-            const dMin = new Date(validDates[0] + 'T00:00:00');
-            const dMax = new Date(validDates[validDates.length - 1] + 'T00:00:00');
-            monthsSpan = Math.max(((dMax - dMin) / (1000 * 60 * 60 * 24 * 30.4)), 1);
+            monthsSpan = Math.max(((new Date(validDates[validDates.length - 1] + 'T00:00:00') - new Date(validDates[0] + 'T00:00:00')) / (1000 * 60 * 60 * 24 * 30.4)), 1);
         }
 
-        const enriched = marginInsights.map(m => {
+        const enriched = (marginInsights || []).map(m => {
             const inv = inventory.find(i => i.name.toLowerCase() === String(m.item_name || '').toLowerCase());
-            const rev = parseFloat(m.total_revenue) || 0;
-            const margin = parseFloat(m.total_margin) || 0;
-            const sold = parseFloat(m.total_sold) || 0;
+            const rev = parseFloat(m.total_revenue) || 0, margin = parseFloat(m.total_margin) || 0, sold = parseFloat(m.total_sold) || 0;
             return {
-                item_name: m.item_name,
-                type: inv ? inv.type : 'altro',
-                sold,
-                rev,
-                margin,
+                item_name: m.item_name, type: inv ? inv.type : 'altro', sold, rev, margin,
                 margin_pct: rev > 0 ? (margin / rev) * 100 : 0,
                 avg_price: sold > 0 ? (rev / sold) : (inv ? inv.current_price : 0),
                 avg_cost: sold > 0 ? ((parseFloat(m.total_cost) || 0) / sold) : (inv ? inv.current_cost : 0)
@@ -869,82 +765,53 @@ async function metaTool_run_business_analytics(params = {}) {
         });
 
         let selected = [];
-        if (targetLower === 'highest_margin') {
-            selected = enriched.filter(x => x.type === 'servizio').slice(0, 1);
-            if (selected.length === 0) selected = enriched.slice(0, 1);
-        } else if (targetLower === 'highest_volume') {
-            selected = [...enriched].sort((a, b) => b.sold - a.sold).slice(0, 1);
-        } else if (targetLower === 'margin_below') {
-            selected = enriched.filter(x => x.margin_pct < marginThresh && x.avg_price > 0);
-        } else if (targetLower === 'all_services') {
-            selected = enriched.filter(x => x.type === 'servizio' && x.avg_price > 0);
-        } else if (targetLower === 'all_products') {
-            selected = enriched.filter(x => x.type === 'prodotto' && x.avg_price > 0);
-        } else {
+        if (targetLower === 'highest_margin') selected = enriched.filter(x => x.type === 'servizio').slice(0, 1);
+        else if (targetLower === 'highest_volume') selected = [...enriched].sort((a, b) => b.sold - a.sold).slice(0, 1);
+        else if (targetLower === 'margin_below') selected = enriched.filter(x => x.margin_pct < marginThresh && x.avg_price > 0);
+        else if (targetLower === 'all_services') selected = enriched.filter(x => x.type === 'servizio' && x.avg_price > 0);
+        else if (targetLower === 'all_products') selected = enriched.filter(x => x.type === 'prodotto' && x.avg_price > 0);
+        else {
             selected = enriched.filter(x => String(x.item_name || '').toLowerCase().includes(targetLower));
             if (selected.length === 0) {
                 selected = inventory.filter(i => i.name.toLowerCase().includes(targetLower)).map(inv => ({
-                    item_name: inv.name,
-                    type: inv.type,
-                    sold: Math.round(monthsSpan * 10),
+                    item_name: inv.name, type: inv.type, sold: Math.round(monthsSpan * 10),
                     rev: inv.current_price * Math.round(monthsSpan * 10),
                     margin: (inv.current_price - inv.current_cost) * Math.round(monthsSpan * 10),
                     margin_pct: inv.current_price > 0 ? ((inv.current_price - inv.current_cost) / inv.current_price) * 100 : 0,
-                    avg_price: inv.current_price,
-                    avg_cost: inv.current_cost,
+                    avg_price: inv.current_price, avg_cost: inv.current_cost,
                     estimated_volume_note: 'Nessuna vendita storica: simulato su 10 unità/mese'
                 }));
             }
         }
+        if (selected.length === 0) return { analysis_type: type, status: "NO_MATCHING_ITEMS", message: "Nessun articolo corrispondente." };
 
-        if (selected.length === 0) {
-            return { analysis_type: type, status: "NO_MATCHING_ITEMS", message: "Nessun servizio o prodotto corrispondente." };
-        }
-
-        let totalCurrentMonthlyMargin = 0, totalSimulatedMonthlyMargin = 0;
-        const itemResults = selected.map(it => {
-            const currentPrice = it.avg_price;
-            const newPrice = unit === 'euro' ? Math.max(currentPrice + deltaVal, 0) : Math.max(currentPrice * (1 + deltaVal / 100), 0);
-            const pctChange = currentPrice > 0 ? ((newPrice - currentPrice) / currentPrice) * 100 : 0;
+        let totalCur = 0, totalSim = 0;
+        const details = selected.map(it => {
+            const curP = it.avg_price;
+            const newP = unit === 'euro' ? Math.max(curP + deltaVal, 0) : Math.max(curP * (1 + deltaVal / 100), 0);
+            const pctChange = curP > 0 ? ((newP - curP) / curP) * 100 : 0;
             const retention = pctChange >= 0 ? Math.max(1 - ((pctChange / 100) * 0.25), 0.85) : Math.min(1 + ((Math.abs(pctChange) / 100) * 0.15), 1.15);
-            const monthlyVol = it.sold / monthsSpan;
-            const simMonthlyVol = monthlyVol * retention;
-            const curMonthlyMargin = (currentPrice - it.avg_cost) * monthlyVol;
-            const simMonthlyMargin = (newPrice - it.avg_cost) * simMonthlyVol;
-            const newMarginPct = newPrice > 0 ? ((newPrice - it.avg_cost) / newPrice) * 100 : 0;
-
-            totalCurrentMonthlyMargin += curMonthlyMargin;
-            totalSimulatedMonthlyMargin += simMonthlyMargin;
-
+            const mVol = it.sold / monthsSpan, sVol = mVol * retention;
+            const curM = (curP - it.avg_cost) * mVol, simM = (newP - it.avg_cost) * sVol;
+            totalCur += curM; totalSim += simM;
             return {
-                item_name: it.item_name,
-                type: it.type,
-                current_avg_price: Number(currentPrice.toFixed(2)),
-                simulated_new_price: Number(newPrice.toFixed(2)),
+                item_name: it.item_name, current_avg_price: Number(curP.toFixed(2)), simulated_new_price: Number(newP.toFixed(2)),
                 current_margin_pct: Number(it.margin_pct.toFixed(1)),
-                simulated_margin_pct: Number(newMarginPct.toFixed(1)),
-                monthly_volume_base: Number(monthlyVol.toFixed(1)),
-                monthly_volume_simulated: Number(simMonthlyVol.toFixed(1)),
-                retention_pct: Number((retention * 100).toFixed(1)),
-                monthly_margin_delta: Number((simMonthlyMargin - curMonthlyMargin).toFixed(2)),
-                estimated_volume_note: it.estimated_volume_note || null
+                simulated_margin_pct: newP > 0 ? Number((((newP - it.avg_cost) / newP) * 100).toFixed(1)) : 0,
+                monthly_volume_base: Number(mVol.toFixed(1)), monthly_volume_simulated: Number(sVol.toFixed(1)),
+                monthly_margin_delta: Number((simM - curM).toFixed(2))
             };
         });
-
-        const netMonthlyDelta = totalSimulatedMonthlyMargin - totalCurrentMonthlyMargin;
         return {
-            analysis_type: type,
-            target,
-            items_analyzed: itemResults.length,
-            total_current_monthly_margin: Number(totalCurrentMonthlyMargin.toFixed(2)),
-            total_simulated_monthly_margin: Number(totalSimulatedMonthlyMargin.toFixed(2)),
-            net_monthly_margin_delta: Number(netMonthlyDelta.toFixed(2)),
-            net_yearly_margin_delta: Number((netMonthlyDelta * 12).toFixed(2)),
-            details: itemResults.slice(0, 20)
+            analysis_type: type, target, items_analyzed: details.length,
+            total_current_monthly_margin: Number(totalCur.toFixed(2)),
+            total_simulated_monthly_margin: Number(totalSim.toFixed(2)),
+            net_monthly_margin_delta: Number((totalSim - totalCur).toFixed(2)),
+            net_yearly_margin_delta: Number(((totalSim - totalCur) * 12).toFixed(2)),
+            details: details.slice(0, 20)
         };
     }
 
-    // SIMULATORE 2: ANALISI ACQUISTI PRODOTTI & WHAT-IF CARICO UNICO IN BLOCCO
     if (type === 'WHAT_IF_BULK_PURCHASE') {
         const yearNow = getTodayYmd().substring(0, 4);
         const sDate = params.start_date ? resolveNaturalDate(params.start_date) : `${yearNow}-01-01`;
@@ -953,45 +820,34 @@ async function metaTool_run_business_analytics(params = {}) {
 
         const [inventory, allLots, allExpenses, allSales, allSaleItems] = await Promise.all([
             getEnrichedInventoryData(),
-            window.universalQuery({ action: 'GET_ALL', table: 'stock_lots' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'expenses' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'sales' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'sale_items' })
+            cachedGetAll('stock_lots'),
+            cachedGetAll('expenses'),
+            cachedGetAll('sales'),
+            cachedGetAll('sale_items')
         ]);
 
         let targetProducts = inventory.filter(i => i.type === 'prodotto');
-        if (filterStr) {
-            targetProducts = targetProducts.filter(p => fuzzyTokensMatch(`${p.name} ${p.model || ''} ${p.barcode || ''}`, filterStr));
-        }
+        if (filterStr) targetProducts = targetProducts.filter(p => fuzzyTokensMatch(`${p.name} ${p.model || ''} ${p.barcode || ''}`, filterStr));
+        if (targetProducts.length === 0) return { analysis_type: type, status: "PRODUCT_NOT_FOUND", message: `Nessun prodotto trovato per "${filterStr}".` };
 
-        if (targetProducts.length === 0) {
-            return { analysis_type: type, status: "PRODUCT_NOT_FOUND", message: `Nessun prodotto trovato per "${filterStr}".` };
-        }
-
-        const salesMap = new Map((allSales || []).map(s => [String(s.id), s]));
-        const hasWhatIfVal = params.what_if_value !== undefined && params.what_if_value !== null && !isNaN(parseFloat(params.what_if_value));
-        const whatIfVal = hasWhatIfVal ? parseFloat(params.what_if_value) : null;
+        const salesMap = new Map(allSales.map(s => [String(s.id), s]));
+        const hasVal = params.what_if_value !== undefined && params.what_if_value !== null && !isNaN(parseFloat(params.what_if_value));
+        const whatIfVal = hasVal ? parseFloat(params.what_if_value) : null;
         const whatIfUnit = params.what_if_unit || 'euro';
 
-        let grandTotalSpent = 0;
-        let grandTotalUnits = 0;
-        const productBreakdown = [];
+        let grandTotalSpent = 0, grandTotalUnits = 0;
+        const products = [];
 
         for (const prod of targetProducts) {
-            const lots = (allLots || [])
-                .filter(l => String(l.product_id) === String(prod.id))
-                .filter(l => {
-                    const d = l.created_at ? String(l.created_at).substring(0, 10) : '';
-                    return !d || (d >= sDate && d <= eDate);
-                })
-                .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+            const lots = allLots.filter(l => String(l.product_id) === String(prod.id)).filter(l => {
+                const d = l.created_at ? String(l.created_at).substring(0, 10) : '';
+                return !d || (d >= sDate && d <= eDate);
+            }).sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
 
-            // Verifica spese di carico correlate in expenses (utile se alcuni lotti avevano cost=0 o caricati manualmente)
-            const matchingExpenses = (allExpenses || []).filter(e => {
+            const matchingExpenses = allExpenses.filter(e => {
                 if (!e.date || e.date < sDate || e.date > eDate) return false;
                 const desc = String(e.description || '').toLowerCase();
-                return (desc.includes('carico') || desc.includes('acquisto') || desc.includes('fornit')) &&
-                       fuzzyTokensMatch(desc, prod.name);
+                return (desc.includes('carico') || desc.includes('acquisto') || desc.includes('fornit')) && fuzzyTokensMatch(desc, prod.name);
             });
 
             const totalUnitsLots = lots.reduce((s, l) => s + (parseFloat(l.initial_qty) || 0), 0);
@@ -1004,76 +860,56 @@ async function metaTool_run_business_analytics(params = {}) {
             const unitCosts = lots.map(l => parseFloat(l.unit_cost) || 0).filter(c => c > 0);
             const firstUnitCost = unitCosts.length > 0 ? unitCosts[0] : (prod.current_cost || 0);
             const lastUnitCost = unitCosts.length > 0 ? unitCosts[unitCosts.length - 1] : (prod.current_cost || 0);
-            const minUnitCost = unitCosts.length > 0 ? Math.min(...unitCosts) : (prod.current_cost || 0);
-            const maxUnitCost = unitCosts.length > 0 ? Math.max(...unitCosts) : (prod.current_cost || 0);
 
-            // Calcolo unità vendute nel periodo
-            const soldInPeriod = (allSaleItems || []).filter(si => {
+            const soldInPeriod = allSaleItems.filter(si => {
                 const sale = salesMap.get(String(si.sale_id));
-                if (!sale || !sale.date || sale.date < sDate || sale.date > eDate) return false;
-                return String(si.item_name || '').toLowerCase() === String(prod.name || '').toLowerCase();
+                return sale && sale.date && sale.date >= sDate && sale.date <= eDate &&
+                       String(si.item_name || '').toLowerCase() === String(prod.name || '').toLowerCase();
             }).reduce((s, si) => s + (parseFloat(si.qty) || 1), 0);
 
             grandTotalSpent += effectiveSpent;
             grandTotalUnits += totalUnitsLots;
 
             let whatIfComparison = null;
-            if (hasWhatIfVal) {
+            if (hasVal) {
                 if (whatIfUnit === 'percent') {
-                    const discountedTotal = effectiveSpent * (1 - whatIfVal / 100);
-                    whatIfComparison = {
-                        mode: 'discount_percent',
-                        discount_pct: whatIfVal,
-                        hypothetical_total_cost: Number(discountedTotal.toFixed(2)),
-                        savings_euro: Number((effectiveSpent - discountedTotal).toFixed(2))
-                    };
+                    const discTotal = effectiveSpent * (1 - whatIfVal / 100);
+                    whatIfComparison = { mode: 'discount_percent', discount_pct: whatIfVal, hypothetical_total_cost: Number(discTotal.toFixed(2)), savings_euro: Number((effectiveSpent - discTotal).toFixed(2)) };
                 } else {
-                    const totalLumpSumDiff = effectiveSpent - whatIfVal;
                     const unitXTotalCost = totalUnitsLots * whatIfVal;
-                    const unitXDiff = effectiveSpent - unitXTotalCost;
                     whatIfComparison = {
                         interpretation_A_total_lump_sum_euro: {
-                            description: `Se l'intero carico annuale di ${totalUnitsLots} unità fosse costato complessivamente € ${whatIfVal.toFixed(2)}`,
                             hypothetical_total_cost: Number(whatIfVal.toFixed(2)),
-                            savings_euro: Number(totalLumpSumDiff.toFixed(2)),
-                            savings_pct: effectiveSpent > 0 ? Number(((totalLumpSumDiff / effectiveSpent) * 100).toFixed(1)) : 0,
+                            savings_euro: Number((effectiveSpent - whatIfVal).toFixed(2)),
+                            savings_pct: effectiveSpent > 0 ? Number((((effectiveSpent - whatIfVal) / effectiveSpent) * 100).toFixed(1)) : 0,
                             implied_unit_cost: totalUnitsLots > 0 ? Number((whatIfVal / totalUnitsLots).toFixed(2)) : 0
                         },
                         interpretation_B_unit_price_euro: {
-                            description: `Se ogni unità fosse stata pagata € ${whatIfVal.toFixed(2)} (totale per ${totalUnitsLots} unità = € ${unitXTotalCost.toFixed(2)})`,
                             hypothetical_total_cost: Number(unitXTotalCost.toFixed(2)),
-                            savings_euro: Number(unitXDiff.toFixed(2)),
-                            savings_pct: effectiveSpent > 0 ? Number(((unitXDiff / effectiveSpent) * 100).toFixed(1)) : 0
+                            savings_euro: Number((effectiveSpent - unitXTotalCost).toFixed(2)),
+                            savings_pct: effectiveSpent > 0 ? Number((((effectiveSpent - unitXTotalCost) / effectiveSpent) * 100).toFixed(1)) : 0
                         }
                     };
                 }
             }
 
-            productBreakdown.push({
-                product_id: prod.id,
+            products.push({
                 product_name: prod.name,
                 unit: prod.unit || 'Pezzi',
                 is_consignment: Boolean(prod.is_consignment),
                 current_selling_price: prod.current_price,
-                current_listing_cost: prod.current_cost,
                 current_real_stock: prod.real_stock,
                 lots_count: lots.length,
                 total_units_purchased: totalUnitsLots,
                 units_remaining_from_period_lots: totalRemainingLots,
                 units_sold_in_period: soldInPeriod,
-                total_spent_lots: Number(totalSpentLots.toFixed(2)),
-                total_spent_expenses_matched: Number(totalSpentExpenses.toFixed(2)),
                 effective_total_spent: Number(effectiveSpent.toFixed(2)),
                 weighted_avg_unit_cost: Number(weightedAvgUnitCost.toFixed(2)),
                 first_unit_cost_in_period: Number(firstUnitCost.toFixed(2)),
                 last_unit_cost_in_period: Number(lastUnitCost.toFixed(2)),
-                min_unit_cost: Number(minUnitCost.toFixed(2)),
-                max_unit_cost: Number(maxUnitCost.toFixed(2)),
-                cost_drift_euro: Number((lastUnitCost - firstUnitCost).toFixed(2)),
-                lots_history: lots.slice(0, 15).map(l => ({
+                lots_history: lots.slice(0, 12).map(l => ({
                     date: l.created_at ? String(l.created_at).substring(0, 10) : '',
                     qty: parseFloat(l.initial_qty) || 0,
-                    qty_remaining: parseFloat(l.qty_remaining) || 0,
                     unit_cost: parseFloat(l.unit_cost) || 0,
                     lot_total: Number(((parseFloat(l.initial_qty) || 0) * (parseFloat(l.unit_cost) || 0)).toFixed(2))
                 })),
@@ -1082,16 +918,14 @@ async function metaTool_run_business_analytics(params = {}) {
         }
 
         return {
-            analysis_type: type,
-            period: `${sDate} -> ${eDate}`,
-            products_analyzed: productBreakdown.length,
+            analysis_type: type, period: `${sDate} -> ${eDate}`,
+            products_analyzed: products.length,
             grand_total_units_purchased: grandTotalUnits,
             grand_total_spent_euro: Number(grandTotalSpent.toFixed(2)),
-            products: productBreakdown.slice(0, 20)
+            products: products.slice(0, 15)
         };
     }
 
-    // SIMULATORE 3: BREAK-EVEN MENSILE SU GIORNI RESIDUI
     if (type === 'WHAT_IF_BREAK_EVEN') {
         const todayStr = getTodayYmd();
         const targetMonth = params.start_date ? resolveNaturalDate(params.start_date).substring(0, 7) : todayStr.substring(0, 7);
@@ -1099,22 +933,21 @@ async function metaTool_run_business_analytics(params = {}) {
         const daysInMonth = new Date(year, month, 0).getDate();
 
         const [expenses, balance, schedules, users, appointments] = await Promise.all([
-            window.universalQuery({ action: 'GET_ALL', table: 'expenses' }),
+            cachedGetAll('expenses'),
             window.universalQuery({ action: 'GET_MONTHLY_BALANCE' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'operator_schedules' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'users' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'appointments' })
+            cachedGetAll('operator_schedules'),
+            cachedGetAll('users'),
+            cachedGetAll('appointments')
         ]);
 
-        const monthExp = (expenses || []).filter(e => e.date && e.date.startsWith(targetMonth))
-            .reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
+        const monthExp = expenses.filter(e => e.date && e.date.startsWith(targetMonth)).reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
         const monthBal = (balance || []).find(b => b.m_label === targetMonth);
         const monthRev = monthBal ? (parseFloat(monthBal.revenue) || 0) : 0;
 
-        const activeUsernames = new Set((users || []).map(u => String(u.username || '').trim().toLowerCase()));
-        const activeSchedules = (schedules || []).filter(s => activeUsernames.has(String(s.username || '').trim().toLowerCase()));
+        const activeUsernames = new Set(users.map(u => String(u.username || '').trim().toLowerCase()));
+        const activeSchedules = schedules.filter(s => activeUsernames.has(String(s.username || '').trim().toLowerCase()));
         const closureDates = new Set();
-        (appointments || []).forEach(a => {
+        appointments.forEach(a => {
             if (a.date && a.date.startsWith(targetMonth)) {
                 const txt = `${a.cust_name || ''} ${a.service || ''}`.toLowerCase();
                 if (txt.includes('chiusura') || txt.includes('ferie')) closureDates.add(a.date);
@@ -1128,27 +961,22 @@ async function metaTool_run_business_analytics(params = {}) {
             const dStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
             if (dt < todayObj || closureDates.has(dStr)) continue;
             const dow = dt.getDay();
-            let working = activeSchedules.length > 0
-                ? activeSchedules.some(s => Number(s.day_of_week) === dow && Number(s.is_working) === 1)
-                : (dow !== 0);
+            const working = activeSchedules.length > 0 ? activeSchedules.some(s => Number(s.day_of_week) === dow && Number(s.is_working) === 1) : (dow !== 0);
             if (working) workingDaysRemaining++;
         }
 
         const gap = Math.max(monthExp - monthRev, 0);
-        const dailyTarget = workingDaysRemaining > 0 ? (gap / workingDaysRemaining) : gap;
         return {
-            analysis_type: type,
-            month: targetMonth,
+            analysis_type: type, month: targetMonth,
             monthly_expenses: Number(monthExp.toFixed(2)),
             month_to_date_salon_revenue: Number(monthRev.toFixed(2)),
             remaining_to_break_even: Number(gap.toFixed(2)),
             break_even_reached: gap === 0,
             working_days_remaining: workingDaysRemaining,
-            required_daily_revenue: Number(dailyTarget.toFixed(2))
+            required_daily_revenue: Number((workingDaysRemaining > 0 ? gap / workingDaysRemaining : gap).toFixed(2))
         };
     }
 
-    // SIMULATORE 4: SATURAZIONE STAFF
     if (type === 'WHAT_IF_STAFF_SATURATION') {
         const sDate = params.start_date ? resolveNaturalDate(params.start_date) : getTodayYmd();
         let eDate = params.end_date ? resolveNaturalDate(params.end_date) : null;
@@ -1157,32 +985,18 @@ async function metaTool_run_business_analytics(params = {}) {
             d.setDate(d.getDate() + 6);
             eDate = d.toISOString().split('T')[0];
         }
+        const [users, schedules, appointments] = await Promise.all([cachedGetAll('users'), cachedGetAll('operator_schedules'), cachedGetAll('appointments')]);
 
-        const [users, schedules, appointments] = await Promise.all([
-            window.universalQuery({ action: 'GET_ALL', table: 'users' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'operator_schedules' }),
-            window.universalQuery({ action: 'GET_ALL', table: 'appointments' })
-        ]);
-
-        const staffStats = [];
-        for (const u of (users || [])) {
-            const uname = u.username;
-            const uLower = String(uname || '').trim().toLowerCase();
+        const staffStats = users.map(u => {
+            const uname = u.username, uLower = String(uname || '').trim().toLowerCase();
             let availableMinutes = 0, bookedMinutes = 0, appointmentsCount = 0;
-
-            const dCur = new Date(sDate + 'T00:00:00');
-            const dEnd = new Date(eDate + 'T00:00:00');
+            const dCur = new Date(sDate + 'T00:00:00'), dEnd = new Date(eDate + 'T00:00:00');
             while (dCur <= dEnd) {
                 const dStr = `${dCur.getFullYear()}-${String(dCur.getMonth() + 1).padStart(2, '0')}-${String(dCur.getDate()).padStart(2, '0')}`;
                 const dow = dCur.getDay();
-                const isClosed = (appointments || []).some(a => {
-                    if (a.date !== dStr) return false;
-                    const txt = `${a.cust_name || ''} ${a.service || ''}`.toLowerCase();
-                    const sameUser = !a.assigned_user || String(a.assigned_user).trim().toLowerCase() === uLower;
-                    return sameUser && (txt.includes('chiusura') || txt.includes('ferie'));
-                });
+                const isClosed = appointments.some(a => a.date === dStr && (!a.assigned_user || String(a.assigned_user).trim().toLowerCase() === uLower) && `${a.cust_name || ''} ${a.service || ''}`.toLowerCase().match(/chiusura|ferie/));
                 if (!isClosed) {
-                    const sched = (schedules || []).find(s => String(s.username || '').trim().toLowerCase() === uLower && Number(s.day_of_week) === dow);
+                    const sched = schedules.find(s => String(s.username || '').trim().toLowerCase() === uLower && Number(s.day_of_week) === dow);
                     if (sched && Number(sched.is_working) === 1) {
                         if (sched.start_time_1 && sched.end_time_1) availableMinutes += diffTimeMinutes(sched.start_time_1, sched.end_time_1);
                         if (sched.start_time_2 && sched.end_time_2) availableMinutes += diffTimeMinutes(sched.start_time_2, sched.end_time_2);
@@ -1190,24 +1004,20 @@ async function metaTool_run_business_analytics(params = {}) {
                 }
                 dCur.setDate(dCur.getDate() + 1);
             }
-
-            (appointments || []).forEach(a => {
+            appointments.forEach(a => {
                 if (!a.date || a.date < sDate || a.date > eDate) return;
                 if (String(a.assigned_user || 'admin').trim().toLowerCase() !== uLower) return;
-                const txt = `${a.cust_name || ''} ${a.service || ''}`.toLowerCase();
-                if (txt.includes('pausa') || txt.includes('pranzo') || txt.includes('chiusura') || txt.includes('ferie')) return;
+                if (`${a.cust_name || ''} ${a.service || ''}`.toLowerCase().match(/pausa|pranzo|chiusura|ferie/)) return;
                 bookedMinutes += diffTimeMinutes(a.time, a.end_time);
                 appointmentsCount++;
             });
-
-            staffStats.push({
-                operator: uname,
-                appointments_count: appointmentsCount,
+            return {
+                operator: uname, appointments_count: appointmentsCount,
                 booked_hours: Number((bookedMinutes / 60).toFixed(2)),
                 scheduled_hours: Number((availableMinutes / 60).toFixed(2)),
                 saturation_pct: availableMinutes > 0 ? Number(((bookedMinutes / availableMinutes) * 100).toFixed(1)) : 0
-            });
-        }
+            };
+        });
         return { analysis_type: type, start_date: sDate, end_date: eDate, operators: staffStats };
     }
 
@@ -1223,16 +1033,12 @@ async function metaTool_check_scheduling_constraints(params = {}) {
     const workstationId = params.workstation_id ? String(params.workstation_id).trim() : null;
 
     const warnings = [];
-    const dateObj = new Date(dateStr + 'T00:00:00');
-    const dayOfWeek = dateObj.getDay();
+    const dayOfWeek = new Date(dateStr + 'T00:00:00').getDay();
 
-    const [schedules, appointments] = await Promise.all([
-        window.universalQuery({ action: 'GET_ALL', table: 'operator_schedules' }),
-        window.universalQuery({ action: 'GET_ALL', table: 'appointments' })
-    ]);
+    const [schedules, appointments] = await Promise.all([cachedGetAll('operator_schedules'), cachedGetAll('appointments')]);
 
     const opLower = operatorName.toLowerCase();
-    const sched = (schedules || []).find(s => String(s.username || '').trim().toLowerCase() === opLower && Number(s.day_of_week) === dayOfWeek);
+    const sched = schedules.find(s => String(s.username || '').trim().toLowerCase() === opLower && Number(s.day_of_week) === dayOfWeek);
 
     const shifts = [];
     if (!sched || Number(sched.is_working) !== 1) {
@@ -1241,15 +1047,14 @@ async function metaTool_check_scheduling_constraints(params = {}) {
         if (sched.start_time_1 && sched.end_time_1) shifts.push({ start: sched.start_time_1.substring(0, 5), end: sched.end_time_1.substring(0, 5) });
         if (sched.start_time_2 && sched.end_time_2) shifts.push({ start: sched.start_time_2.substring(0, 5), end: sched.end_time_2.substring(0, 5) });
         if (shifts.length > 0 && !shifts.some(sh => startTimeStr >= sh.start && endTimeStr <= sh.end)) {
-            warnings.push(`Fuori turno: ${startTimeStr}-${endTimeStr} non rientra nelle fasce lavorative di ${operatorName} (${shifts.map(s => `${s.start}-${s.end}`).join(' e ')}).`);
+            warnings.push(`Fuori turno: ${startTimeStr}-${endTimeStr} non rientra nelle fasce di ${operatorName} (${shifts.map(s => `${s.start}-${s.end}`).join(' e ')}).`);
         }
     }
 
-    const dayApps = (appointments || []).filter(a => {
+    const dayApps = appointments.filter(a => {
         if (excludeId && String(a.id).trim() === excludeId) return false;
         if (a.date !== dateStr) return false;
-        const aOp = String(a.assigned_user || 'admin').trim().toLowerCase();
-        return aOp === opLower || `${a.cust_name || ''} ${a.service || ''}`.toLowerCase().includes('chiusura');
+        return String(a.assigned_user || 'admin').trim().toLowerCase() === opLower || `${a.cust_name || ''} ${a.service || ''}`.toLowerCase().includes('chiusura');
     });
 
     dayApps.filter(a => {
@@ -1257,15 +1062,12 @@ async function metaTool_check_scheduling_constraints(params = {}) {
         const aEnd = a.end_time ? a.end_time.substring(0, 5) : addMinutesToTime(aStart, 60);
         return startTimeStr < aEnd && endTimeStr > aStart;
     }).forEach(c => {
-        warnings.push(`Conflitto agenda con "${c.cust_name}" (${c.service || 'Impegno'}) dalle ${(c.time || '').substring(0, 5)} alle ${(c.end_time || '').substring(0, 5)}.`);
+        warnings.push(`Conflitto agenda con "${c.cust_name}" (${c.service || 'Impegno'}) ${(c.time || '').substring(0, 5)}-${(c.end_time || '').substring(0, 5)}.`);
     });
 
     if (workstationId) {
         try {
-            const wsCheck = await window.universalQuery({
-                action: 'CHECK_WORKSTATION_AVAILABILITY',
-                data: { workstationId, date: dateStr, startTime: startTimeStr, endTime: endTimeStr }
-            });
+            const wsCheck = await window.universalQuery({ action: 'CHECK_WORKSTATION_AVAILABILITY', data: { workstationId, date: dateStr, startTime: startTimeStr, endTime: endTimeStr } });
             if (wsCheck && wsCheck.available === false) warnings.push(`Conflitto postazione: ${wsCheck.message}`);
         } catch (e) {}
     }
@@ -1288,16 +1090,7 @@ async function metaTool_check_scheduling_constraints(params = {}) {
         }
     }
 
-    return {
-        is_valid: warnings.length === 0,
-        date: dateStr,
-        day_of_week: ITALIAN_DAYS[dayOfWeek],
-        start_time: startTimeStr,
-        end_time: endTimeStr,
-        operator: operatorName,
-        warnings,
-        suggested_free_slots_same_day: suggestedSlots
-    };
+    return { is_valid: warnings.length === 0, date: dateStr, day_of_week: ITALIAN_DAYS[dayOfWeek], start_time: startTimeStr, end_time: endTimeStr, operator: operatorName, warnings, suggested_free_slots_same_day: suggestedSlots };
 }
 
 function buildDiffHtml(beforeObj, afterObj, keysToCompare) {
@@ -1327,23 +1120,20 @@ async function metaTool_propose_write_operation(params = {}) {
 
     let fields = {};
     if (params.fields_json) {
-        try {
-            fields = typeof params.fields_json === 'string' ? JSON.parse(params.fields_json) : params.fields_json;
-        } catch (e) {
-            return { status: "ERROR", error: "fields_json non è un JSON valido: " + e.message };
-        }
+        try { fields = typeof params.fields_json === 'string' ? JSON.parse(params.fields_json) : params.fields_json; }
+        catch (e) { return { status: "ERROR", error: "fields_json non è un JSON valido: " + e.message }; }
     } else if (params.data && typeof params.data === 'object') {
         fields = { ...params.data };
     }
 
     if (table === 'settings' && isProtectedSettingKey(fields.key)) {
-        return { status: "ERROR", error: `La chiave "${fields.key}" è protetta e non può essere modificata.` };
+        return { status: "ERROR", error: `La chiave "${fields.key}" è protetta.` };
     }
 
     let existingRecord = null;
     if (action === 'UPDATE' || action === 'DELETE') {
         if (!recordId) return { status: "MISSING_RECORD_ID", error: "Per UPDATE o DELETE serve record_id." };
-        const rows = (table === 'inventory') ? await getEnrichedInventoryData() : (await window.universalQuery({ action: 'GET_ALL', table }) || []);
+        const rows = (table === 'inventory') ? await getEnrichedInventoryData() : await cachedGetAll(table);
         existingRecord = rows.find(r => String(r.id).trim() === recordId || (table === 'settings' && String(r.key) === recordId));
         if (!existingRecord) return { status: "NOT_FOUND", error: `Nessun record trovato in "${table}" con ID "${recordId}".` };
     }
@@ -1364,32 +1154,25 @@ async function metaTool_propose_write_operation(params = {}) {
             const timeStr = resolveNaturalTime(fields.time);
             if (!timeStr) return { status: "MISSING_REQUIRED_FIELDS", missing: ['time (HH:MM valido)'], message: "Orario inizio non valido." };
 
-            const inv = await getEnrichedInventoryData();
+            const [inv, custs] = await Promise.all([getEnrichedInventoryData(), cachedGetAll('customers')]);
             const srvQuery = String(fields.service).toLowerCase().trim();
             const matchedSrv = inv.find(i => i.type === 'servizio' && (i.name.toLowerCase() === srvQuery || i.name.toLowerCase().includes(srvQuery)));
             const durMin = parseInt(fields.duration_minutes, 10) || (matchedSrv && parseInt(matchedSrv.duration_minutes, 10)) || 60;
             const endTimeStr = resolveNaturalTime(fields.end_time) || addMinutesToTime(timeStr, durMin);
             const price = (fields.price !== undefined && !isNaN(parseFloat(fields.price))) ? parseFloat(fields.price) : (matchedSrv ? matchedSrv.current_price : 0);
             const operator = fields.assigned_user || (typeof currentUser !== 'undefined' && currentUser ? currentUser.username : 'admin');
-
-            const custs = await window.universalQuery({ action: 'GET_ALL', table: 'customers' }) || [];
             const matchedCust = custs.find(c => fuzzyTokensMatch(`${c.first_name || ''} ${c.last_name || ''}`, fields.cust_name));
 
             const check = await metaTool_check_scheduling_constraints({ date: dateStr, start_time: timeStr, end_time: endTimeStr, operator });
             warnings = check.warnings || [];
 
             payload = {
-                id: crypto.randomUUID(),
-                salon_id: salonId,
+                id: crypto.randomUUID(), salon_id: salonId,
                 cust_name: matchedCust ? `${matchedCust.first_name} ${matchedCust.last_name}`.trim() : fields.cust_name,
                 cust_id: matchedCust ? matchedCust.id : (fields.cust_id || null),
-                date: dateStr,
-                time: timeStr,
-                end_time: endTimeStr,
+                date: dateStr, time: timeStr, end_time: endTimeStr,
                 service: matchedSrv ? matchedSrv.name : fields.service,
-                price,
-                assigned_user: operator,
-                notes: fields.notes || 'Creato tramite Assistente IA'
+                price, assigned_user: operator, notes: fields.notes || 'Creato tramite Assistente IA'
             };
             summaryText = `Nuovo appuntamento per ${payload.cust_name} il ${dateStr} (${timeStr} - ${endTimeStr}) • ${payload.service} (€ ${price.toFixed(2)}) • Op: ${operator}`;
         } else if (action === 'UPDATE') {
@@ -1407,12 +1190,9 @@ async function metaTool_propose_write_operation(params = {}) {
             payload = {
                 cust_name: fields.cust_name || existingRecord.cust_name,
                 cust_id: fields.cust_id !== undefined ? fields.cust_id : existingRecord.cust_id,
-                date: dateStr,
-                time: timeStr,
-                end_time: endTimeStr,
+                date: dateStr, time: timeStr, end_time: endTimeStr,
                 service: fields.service || existingRecord.service,
-                price,
-                assigned_user: operator,
+                price, assigned_user: operator,
                 notes: fields.notes !== undefined ? fields.notes : existingRecord.notes
             };
             diffHtml = buildDiffHtml(existingRecord, payload, ['cust_name', 'date', 'time', 'end_time', 'service', 'price', 'assigned_user', 'notes']);
@@ -1420,9 +1200,7 @@ async function metaTool_propose_write_operation(params = {}) {
         } else {
             payload = { ...existingRecord };
             summaryText = `Cancellazione appuntamento di ${existingRecord.cust_name} del ${existingRecord.date} alle ${String(existingRecord.time || '').substring(0, 5)} (${existingRecord.service || ''})`;
-            if (String(existingRecord.notes || '').includes('[PKG:')) {
-                warnings.push('L’appuntamento è coperto da pacchetto: alla conferma 1 seduta verrà riaccreditata al cliente.');
-            }
+            if (String(existingRecord.notes || '').includes('[PKG:')) warnings.push('Appuntamento da pacchetto: 1 seduta verrà riaccreditata.');
         }
     } else if (table === 'inventory') {
         if (action === 'INSERT') {
@@ -1439,20 +1217,11 @@ async function metaTool_propose_write_operation(params = {}) {
             const initStock = itemType === 'prodotto' ? (parseFloat(fields.stock) || 0) : 0;
 
             payload = {
-                id: newId,
-                salon_id: salonId,
-                name: String(fields.name).trim(),
-                type: itemType,
-                stock: initStock,
-                min_stock: itemType === 'prodotto' ? (parseInt(fields.min_stock, 10) || 1) : 0,
-                model: fields.model || null,
-                barcode: fields.barcode || null,
-                size: fields.size || null,
-                unit: fields.unit || 'Pezzi',
-                location: fields.location || null,
-                supplier_id: fields.supplier_id || null,
-                is_consignment: Boolean(fields.is_consignment),
-                consignment_split_pct: parseFloat(fields.consignment_split_pct) || 0,
+                id: newId, salon_id: salonId, name: String(fields.name).trim(), type: itemType,
+                stock: initStock, min_stock: itemType === 'prodotto' ? (parseInt(fields.min_stock, 10) || 1) : 0,
+                model: fields.model || null, barcode: fields.barcode || null, size: fields.size || null,
+                unit: fields.unit || 'Pezzi', location: fields.location || null, supplier_id: fields.supplier_id || null,
+                is_consignment: Boolean(fields.is_consignment), consignment_split_pct: parseFloat(fields.consignment_split_pct) || 0,
                 discount_absorption: fields.discount_absorption || 'salon',
                 duration_minutes: itemType === 'servizio' ? (parseInt(fields.duration_minutes, 10) || 30) : null,
                 requires_operator: fields.requires_operator !== undefined ? Boolean(fields.requires_operator) : (itemType === 'servizio'),
@@ -1467,15 +1236,8 @@ async function metaTool_propose_write_operation(params = {}) {
             const newCost = (fields.cost !== undefined && !isNaN(parseFloat(fields.cost))) ? parseFloat(fields.cost) : undefined;
             const allowedCols = ['name', 'type', 'stock', 'min_stock', 'model', 'barcode', 'size', 'unit', 'location', 'supplier_id', 'is_consignment', 'consignment_split_pct', 'discount_absorption', 'duration_minutes', 'requires_operator', 'required_workstations'];
             payload = { updated_at: nowIso };
-            for (const col of allowedCols) {
-                if (fields[col] !== undefined) payload[col] = fields[col];
-            }
-            const afterForDiff = {
-                ...existingRecord,
-                ...payload,
-                current_price: newPrice !== undefined ? newPrice : existingRecord.current_price,
-                current_cost: newCost !== undefined ? newCost : existingRecord.current_cost
-            };
+            for (const col of allowedCols) { if (fields[col] !== undefined) payload[col] = fields[col]; }
+            const afterForDiff = { ...existingRecord, ...payload, current_price: newPrice !== undefined ? newPrice : existingRecord.current_price, current_cost: newCost !== undefined ? newCost : existingRecord.current_cost };
             if (newPrice !== undefined || newCost !== undefined) {
                 meta = { update_price_history: true, price: newPrice !== undefined ? newPrice : (existingRecord.current_price || 0), cost: newCost !== undefined ? newCost : (existingRecord.current_cost || 0) };
             }
@@ -1492,7 +1254,7 @@ async function metaTool_propose_write_operation(params = {}) {
             if (!fields.first_name) missing.push('first_name (nome)');
             if (!fields.last_name) missing.push('last_name (cognome)');
             if (missing.length > 0) return { status: "MISSING_REQUIRED_FIELDS", missing, message: `Chiedi prima all'utente: ${missing.join(', ')}` };
-            const custs = await window.universalQuery({ action: 'GET_ALL', table: 'customers' }) || [];
+            const custs = await cachedGetAll('customers');
             const dup = custs.find(c =>
                 (String(c.first_name || '').toLowerCase() === String(fields.first_name).toLowerCase() &&
                  String(c.last_name || '').toLowerCase() === String(fields.last_name).toLowerCase()) ||
@@ -1500,22 +1262,16 @@ async function metaTool_propose_write_operation(params = {}) {
             );
             if (dup) warnings.push(`Esiste già un cliente simile: ${dup.first_name} ${dup.last_name} (${dup.phone || 'tel N/D'}).`);
             payload = {
-                id: crypto.randomUUID(),
-                salon_id: salonId,
-                first_name: String(fields.first_name).trim(),
-                last_name: String(fields.last_name).trim(),
-                phone: fields.phone || '',
-                email: fields.email || '',
+                id: crypto.randomUUID(), salon_id: salonId,
+                first_name: String(fields.first_name).trim(), last_name: String(fields.last_name).trim(),
+                phone: fields.phone || '', email: fields.email || '',
                 birth_date: fields.birth_date ? resolveNaturalDate(fields.birth_date) : null,
-                gdpr_consent: fields.gdpr_consent ? 1 : 0,
-                gdpr_date: fields.gdpr_consent ? getTodayYmd() : null,
-                notes: fields.notes || '',
-                booking_status: fields.booking_status || 'approved'
+                gdpr_consent: fields.gdpr_consent ? 1 : 0, gdpr_date: fields.gdpr_consent ? getTodayYmd() : null,
+                notes: fields.notes || '', booking_status: fields.booking_status || 'approved'
             };
             summaryText = `Nuovo cliente: ${payload.first_name} ${payload.last_name} (${payload.phone || 'senza tel'})`;
         } else if (action === 'UPDATE') {
-            payload = { ...fields };
-            delete payload.id; delete payload.salon_id;
+            payload = { ...fields }; delete payload.id; delete payload.salon_id;
             diffHtml = buildDiffHtml(existingRecord, { ...existingRecord, ...payload }, Object.keys(payload));
             summaryText = `Aggiornamento scheda cliente ${existingRecord.first_name} ${existingRecord.last_name}`;
         } else {
@@ -1550,8 +1306,7 @@ async function metaTool_propose_write_operation(params = {}) {
             payload = { id: crypto.randomUUID(), salon_id: salonId, ...fields };
             summaryText = `Nuovo record in ${table}: ${fields.name || fields.description || fields.username || JSON.stringify(fields)}`;
         } else if (action === 'UPDATE') {
-            payload = { ...fields };
-            delete payload.id; delete payload.salon_id;
+            payload = { ...fields }; delete payload.id; delete payload.salon_id;
             diffHtml = buildDiffHtml(existingRecord, { ...existingRecord, ...payload }, Object.keys(payload));
             summaryText = `Modifica record in ${table} (ID: ${recordId})`;
         } else {
@@ -1566,6 +1321,14 @@ async function metaTool_propose_write_operation(params = {}) {
 
 async function dispatchMetaTool(name, args = {}) {
     console.log(`⚡ [VAIMUP AGENT TOOL] ${name}`, args);
+    const labelMap = {
+        query_data: `Interrogo ${args.table || 'database'}...`,
+        run_business_analytics: `Elaboro analisi (${args.analysis_type || 'business'})...`,
+        check_scheduling_constraints: `Verifico turni e disponibilità...`,
+        propose_write_operation: `Preparo riepilogo operazione...`
+    };
+    updateLiveLoaderStatus(labelMap[name] || 'Elaboro...');
+
     try {
         if (name === 'query_data') return await metaTool_query_data(args);
         if (name === 'run_business_analytics') return await metaTool_run_business_analytics(args);
@@ -1579,9 +1342,27 @@ async function dispatchMetaTool(name, args = {}) {
 }
 
 // -------------------------------------------------------------------------
-// 6. MOTORE LLM NATIVO CON FUNCTION CALLING (GEMINI AQ./AIza + OPENROUTER)
+// 6. MOTORE LLM NATIVO ULTRA-VELOCE (GEMINI HELIUM + IMPLICIT PROMPT CACHE)
 // -------------------------------------------------------------------------
-function buildSystemInstruction() {
+// System Instruction 100% statico: massimizza l'implicit prompt caching di Gemini!
+function buildStaticSystemInstruction() {
+    return `Sei l'Assistente Executive Autonomo di "VaiMUp", copilota gestionale per titolari e staff del salone.
+Parli con il gestore/staff, mai come call center verso clienti esterni. Tono: naturale, concreto, preciso e diretto.
+
+REGOLE FERREE ANTI-ALLUCINAZIONE E VELOCITÀ:
+1. NON inventare MAI numeri, prezzi, ID, giacenze, incassi, appuntamenti o date. Chiama i tool per leggere i dati reali.
+2. NON fare MAI somme o moltiplicazioni a mente: usa \`query_data\` con \`aggregation\` o \`run_business_analytics\`. Per analisi acquisti prodotti da fornitori / risparmi ipotetici con carico unico ad inizio anno usa \`run_business_analytics(analysis_type="WHAT_IF_BULK_PURCHASE", ...)\`.
+3. RAGIONAMENTO TEMPORALE E DURATE: converti espressioni naturali ("dopodomani", "1 ora e 20 minuti" -> 80 min, "quello del 14") in YYYY-MM-DD / HH:MM / minuti esatti usando la data di contesto del messaggio utente.
+4. ESEGUE TOOL IN PARALLELO quando servono più tabelle contemporaneamente (es. cliente + inventario).
+5. PRODOTTI/SERVIZI: \`inventory\` NON ha colonna \`price\` su Supabase (i prezzi stanno in \`price_history\`). \`query_data\` su \`inventory\` restituisce già \`current_price\`, \`current_cost\`, \`real_stock\`. Per creare/modificare articoli usa \`propose_write_operation(table="inventory", ...)\` con \`price\` (e opz. \`cost\`, \`stock\`) in \`fields_json\`.
+6. APPUNTAMENTI: \`query_data\` su \`appointments\` esclude di default \`Pausa Pranzo\` e \`Chiusura / Ferie\`. Prima di proporre inserimenti o spostamenti, verifica \`check_scheduling_constraints\`.
+7. CAMPI MANCANTI: se mancano campi essenziali per creare un record, chiedi all'utente prima di armare la conferma.
+8. CONFERMA UMANA (HITL): quando \`propose_write_operation\` restituisce \`ARMED_FOR_CONFIRMATION\`, la card coi pulsanti viene mostrata automaticamente. Non generare HTML.
+
+${window.VAIMUP_APP_MANUAL}`;
+}
+
+function buildDynamicTurnPrefix() {
     const now = new Date();
     const todayStr = getTodayYmd();
     const dayOfWeek = ITALIAN_DAYS[now.getDay()];
@@ -1590,47 +1371,39 @@ function buildSystemInstruction() {
     const staffName = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Titolare';
 
     const ctx = window._aiAgentContext;
-    const contextSummary = [
-        ctx.lastCustomer ? `Ultimo cliente citato: "${ctx.lastCustomer}"${ctx.lastCustomerId ? ` (ID: ${ctx.lastCustomerId})` : ''}` : null,
-        ctx.lastAppointment ? `Ultimo appuntamento gestito: ID=${ctx.lastAppointment.id}, Cliente="${ctx.lastAppointment.cust_name}", Data=${ctx.lastAppointment.date}, Ora=${ctx.lastAppointment.time}-${ctx.lastAppointment.end_time}, Servizio="${ctx.lastAppointment.service}"` : null
-    ].filter(Boolean).join(' | ');
-
-    return `Sei l'Assistente Executive Autonomo di "VaiMUp", copilota gestionale per titolari e staff del salone.
-Parli con il gestore/staff (${staffName}), mai come call center verso clienti esterni. Tono: naturale, concreto, preciso, da assistente executive esperto.
-
-CONTESTO TEMPORALE E TENANT REALE (GROUNDING):
-- Oggi è ${dayOfWeek}, ${todayStr}, ore ${timeStr}.
-- Salone attivo (salon_id): "${salonId}".
-${contextSummary ? `- Memoria sessione: ${contextSummary}` : ''}
-
-REGOLE FERREE ANTI-ALLUCINAZIONE:
-1. NON inventare MAI numeri, prezzi, ID, giacenze, incassi, appuntamenti o date. Chiama sempre i tool per leggere i dati reali.
-2. NON fare MAI matematica complessa o somme a mente: usa \`query_data\` con \`aggregation\` o \`run_business_analytics\`. Per analisi acquisti prodotti da fornitori / risparmi ipotetici con acquisto unico in blocco ad inizio anno usa \`run_business_analytics(analysis_type="WHAT_IF_BULK_PURCHASE", ...)\`.
-3. RAGIONAMENTO TEMPORALE E DURATE: converti espressioni naturali ("dopodomani", "il prossimo giovedì", "1 ora e 20 minuti" -> 80 min, "quello del 14") in YYYY-MM-DD / HH:MM / minuti esatti.
-4. MULTI-STEP AUTONOMO: concatena più chiamate tool se necessario prima di rispondere.
-5. REGOLA CRITICA PRODOTTI/SERVIZI: \`inventory\` NON ha la colonna \`price\` su Supabase (i prezzi stanno in \`price_history\`). \`query_data\` su \`inventory\` arricchisce già con \`current_price\`, \`current_cost\`, \`real_stock\`. Per creare/modificare articoli usa \`propose_write_operation(table="inventory", ...)\` includendo \`price\` (e opzionalmente \`cost\`, \`stock\`) in \`fields_json\`.
-6. REGOLA APPUNTAMENTI: \`query_data\` su \`appointments\` esclude di default \`Pausa Pranzo\` e \`Chiusura / Ferie\`. Prima di proporre inserimenti o spostamenti, verifica sempre \`check_scheduling_constraints\`.
-7. CAMPI MANCANTI: se mancano campi essenziali per creare un record, chiedi all'utente prima di armare la conferma.
-8. CONFERMA UMANA (HITL): quando \`propose_write_operation\` restituisce \`ARMED_FOR_CONFIRMATION\`, spiega brevemente l'operazione e invita a confermare (la card coi pulsanti viene mostrata automaticamente sotto al tuo testo; non generare HTML).
-
-${window.VAIMUP_APP_MANUAL}`;
+    const parts = [`[Contesto live: ${dayOfWeek} ${todayStr} ${timeStr} | Salone: ${salonId} | Utente: ${staffName}`];
+    if (ctx.lastCustomer) parts.push(`Ultimo cliente: "${ctx.lastCustomer}"${ctx.lastCustomerId ? ` (${ctx.lastCustomerId})` : ''}`);
+    if (ctx.lastAppointment) parts.push(`Ultimo app: ID=${ctx.lastAppointment.id} ${ctx.lastAppointment.cust_name} ${ctx.lastAppointment.date} ${ctx.lastAppointment.time}`);
+    return parts.join(' | ') + ']\n';
 }
 
-async function callGeminiWithTools(apiKey, systemInstruction, contents, disableTools = false) {
+async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = 'tool_step') {
+    // gemini-helium: successore di Hydrogen sul Free Tier (>40% token in meno, supporta MINIMAL e LOW)
     const models = [
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
         "gemini-2.5-flash-lite"
     ];
 
+    const isSynthesisOnly = (mode === 'synthesis_only');
     let lastError = null;
+
     for (const model of models) {
         let genConfig;
-        if (model === 'gemini-4-hydrogen') {
-            genConfig = { temperature: 0.1, maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: disableTools ? "LOW" : "MEDIUM" } };
-        } else if (model === 'gemini-3.8-flash') {
-            genConfig = { temperature: 0.1, maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: "LOW" } };
+        if (model === 'gemini-helium') {
+            genConfig = {
+                temperature: 0.1,
+                maxOutputTokens: 4096,
+                thinkingConfig: { thinkingLevel: isSynthesisOnly ? "MINIMAL" : "LOW" }
+            };
+        } else if (model === 'gemini-4-hydrogen' || model === 'gemini-3.8-flash') {
+            genConfig = {
+                temperature: 0.1,
+                maxOutputTokens: 4096,
+                thinkingConfig: { thinkingLevel: "LOW" }
+            };
         } else if (model === 'gemini-3.5-flash-lite') {
             genConfig = { maxOutputTokens: 4096 };
         } else {
@@ -1643,7 +1416,7 @@ async function callGeminiWithTools(apiKey, systemInstruction, contents, disableT
             tools: [{ functionDeclarations: GEMINI_FUNCTION_DECLARATIONS }],
             generationConfig: genConfig
         };
-        if (disableTools) {
+        if (isSynthesisOnly) {
             body.toolConfig = { functionCallingConfig: { mode: "NONE" } };
         }
 
@@ -1659,18 +1432,17 @@ async function callGeminiWithTools(apiKey, systemInstruction, contents, disableT
                 const data = await res.json();
                 const candidate = data?.candidates?.[0];
                 if (candidate?.content?.parts) {
-                    console.log(`✅ [Gemini] ${model} | finish=${candidate.finishReason} | thoughts=${data?.usageMetadata?.thoughtsTokenCount || 0} | out=${data?.usageMetadata?.candidatesTokenCount || 0}`);
+                    console.log(`⚡ [Gemini] ${model} (${mode}) | finish=${candidate.finishReason} | thoughts=${data?.usageMetadata?.thoughtsTokenCount || 0} | cached=${data?.usageMetadata?.cachedContentTokenCount || 0}`);
                     return { provider: 'gemini', model, content: candidate.content, finishReason: candidate.finishReason };
                 }
                 lastError = `Risposta vuota da ${model} (finish=${candidate?.finishReason || 'N/A'})`;
             } else {
                 const errTxt = await res.text();
-                lastError = `${model} HTTP ${res.status}: ${errTxt.substring(0, 200)}`;
+                lastError = `${model} HTTP ${res.status}: ${errTxt.substring(0, 180)}`;
                 console.warn(`[Gemini Failover] ${lastError}`);
             }
         } catch (err) {
             lastError = `${model}: ${err.message}`;
-            console.warn(`[Gemini Network Failover] ${lastError}`);
         }
     }
     throw new Error(lastError || "Tutti i modelli Gemini Free Tier hanno risposto con errore.");
@@ -1705,13 +1477,7 @@ async function discoverOpenRouterFreeToolModels() {
         if (!res.ok) return [];
         const json = await res.json();
         const models = (json.data || [])
-            .filter(m =>
-                m && m.id &&
-                String(m.pricing?.prompt) === '0' &&
-                String(m.pricing?.completion) === '0' &&
-                Array.isArray(m.supported_parameters) &&
-                m.supported_parameters.includes('tools')
-            )
+            .filter(m => m && m.id && String(m.pricing?.prompt) === '0' && String(m.pricing?.completion) === '0' && Array.isArray(m.supported_parameters) && m.supported_parameters.includes('tools'))
             .map(m => m.id)
             .slice(0, 6);
         window._cachedOpenRouterFreeModels = models;
@@ -1740,15 +1506,6 @@ async function callOpenRouterWithTools(apiKey, messages, disableTools = false) {
         if (!modelId || tried.has(modelId)) return null;
         tried.add(modelId);
 
-        const body = {
-            model: modelId,
-            messages,
-            tools,
-            tool_choice: disableTools ? "none" : "auto",
-            temperature: 0.1,
-            max_tokens: 4096
-        };
-
         const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             method: 'POST',
             headers: {
@@ -1757,7 +1514,14 @@ async function callOpenRouterWithTools(apiKey, messages, disableTools = false) {
                 'HTTP-Referer': window.location.origin,
                 'X-Title': 'VaiMUp AI Agent'
             },
-            body: JSON.stringify(body)
+            body: JSON.stringify({
+                model: modelId,
+                messages,
+                tools,
+                tool_choice: disableTools ? "none" : "auto",
+                temperature: 0.1,
+                max_tokens: 4096
+            })
         });
 
         if (res.ok) {
@@ -1775,24 +1539,14 @@ async function callOpenRouterWithTools(apiKey, messages, disableTools = false) {
     }
 
     for (const modelId of staticCandidates) {
-        try {
-            const ok = await tryModel(modelId);
-            if (ok) return ok;
-        } catch (err) {
-            lastError = `${modelId}: ${err.message}`;
-        }
+        try { const ok = await tryModel(modelId); if (ok) return ok; }
+        catch (err) { lastError = `${modelId}: ${err.message}`; }
     }
-
     const liveFreeModels = await discoverOpenRouterFreeToolModels();
     for (const modelId of liveFreeModels) {
-        try {
-            const ok = await tryModel(modelId);
-            if (ok) return ok;
-        } catch (err) {
-            lastError = `${modelId}: ${err.message}`;
-        }
+        try { const ok = await tryModel(modelId); if (ok) return ok; }
+        catch (err) { lastError = `${modelId}: ${err.message}`; }
     }
-
     throw new Error(lastError || "Nessun modello OpenRouter disponibile.");
 }
 
@@ -1800,10 +1554,11 @@ async function runAgenticLoop(rawQuery) {
     const apiKey = await getOrLoadAiApiKey();
     if (!apiKey) throw new Error("API_KEY_MISSING");
 
-    const systemInstruction = buildSystemInstruction();
+    const systemInstruction = buildStaticSystemInstruction();
+    const userMessageWithContext = buildDynamicTurnPrefix() + rawQuery;
     const history = getCleanPersistedHistory();
     const isGoogleKey = apiKey.startsWith("AIza") || apiKey.startsWith("AQ.");
-    const MAX_STEPS = 8;
+    const MAX_STEPS = 6;
 
     let armedActionThisTurn = null;
     let finalText = "";
@@ -1813,14 +1568,13 @@ async function runAgenticLoop(rawQuery) {
             role: h.role === 'model' ? 'model' : 'user',
             parts: [{ text: h.content }]
         }));
-        turnContents.push({ role: 'user', parts: [{ text: rawQuery }] });
+        turnContents.push({ role: 'user', parts: [{ text: userMessageWithContext }] });
 
         for (let step = 0; step < MAX_STEPS; step++) {
-            const resp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, false);
+            const resp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, step === 0 ? 'tool_step' : 'tool_step');
             const parts = resp.content.parts || [];
 
             const fnCalls = parts.filter(p => p.functionCall && p.functionCall.name);
-            // Esclude eventuali parti di ragionamento interno (p.thought === true)
             const textParts = parts
                 .filter(p => !p.thought && typeof p.text === 'string' && p.text.trim() !== '')
                 .map(p => p.text.trim());
@@ -1832,47 +1586,53 @@ async function runAgenticLoop(rawQuery) {
 
             turnContents.push({ role: 'model', parts });
 
-            const responseParts = [];
-            for (const part of fnCalls) {
-                const fnName = part.functionCall.name;
-                const fnArgs = part.functionCall.args || {};
-                const resultObj = await dispatchMetaTool(fnName, fnArgs);
+            // ⚡ Esecuzione PARALLELA di tutti i tool richiesti nello stesso step!
+            const toolResults = await Promise.all(
+                fnCalls.map(async (part) => {
+                    const fnName = part.functionCall.name;
+                    const fnArgs = part.functionCall.args || {};
+                    const resultObj = await dispatchMetaTool(fnName, fnArgs);
+                    return { fnName, resultObj };
+                })
+            );
 
+            const responseParts = [];
+            for (const { fnName, resultObj } of toolResults) {
                 if (fnName === 'propose_write_operation' && resultObj && resultObj.status === 'ARMED_FOR_CONFIRMATION') {
                     armedActionThisTurn = window._aiAgentContext.pendingAction;
                 }
-
                 responseParts.push({
                     functionResponse: { name: fnName, response: { result: resultObj } }
                 });
             }
 
+            // ⚡ SHORT-CIRCUIT VELOCITÀ: Se ha appena armato una card HITL, ritorniamo subito senza un'ulteriore chiamata LLM!
+            if (armedActionThisTurn) {
+                finalText = `Ho verificato i dati e preparato l'operazione. Controlla i dettagli e gli eventuali avvisi qui sotto prima di confermare.`;
+                break;
+            }
+
             turnContents.push({ role: 'user', parts: responseParts });
         }
 
-        // Sintesi forzata di sicurezza se ha esaurito gli step o restituito testo vuoto
         if (!finalText && !armedActionThisTurn) {
+            updateLiveLoaderStatus('Scrivo la risposta finale...');
             turnContents.push({
                 role: 'user',
-                parts: [{ text: "Non chiamare altri tool. Rispondi ora in italiano in modo chiaro e sintetico usando esclusivamente i dati già raccolti dai tool precedenti." }]
+                parts: [{ text: "Non chiamare altri tool. Rispondi ora in italiano in modo chiaro e sintetico usando esclusivamente i dati già raccolti sopra." }]
             });
-            const forcedResp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, true);
-            const forcedParts = forcedResp.content.parts || [];
-            finalText = forcedParts
+            const forcedResp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, 'synthesis_only');
+            finalText = (forcedResp.content.parts || [])
                 .filter(p => !p.thought && typeof p.text === 'string' && p.text.trim() !== '')
                 .map(p => p.text.trim())
                 .join('\n\n');
-        }
-
-        if (!finalText && armedActionThisTurn) {
-            finalText = `Ho preparato l'operazione richiesta. Verifica i dettagli qui sotto prima di confermare.`;
         }
     } else {
         const messages = [{ role: 'system', content: systemInstruction }];
         for (const h of history) {
             messages.push({ role: h.role === 'model' ? 'assistant' : 'user', content: h.content });
         }
-        messages.push({ role: 'user', content: rawQuery });
+        messages.push({ role: 'user', content: userMessageWithContext });
 
         for (let step = 0; step < MAX_STEPS; step++) {
             const resp = await callOpenRouterWithTools(apiKey, messages, false);
@@ -1886,28 +1646,34 @@ async function runAgenticLoop(rawQuery) {
 
             messages.push(msg);
 
-            for (const tc of toolCalls) {
-                const fnName = tc.function?.name;
-                let fnArgs = {};
-                try { fnArgs = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {}; } catch (e) { fnArgs = {}; }
+            const toolResults = await Promise.all(
+                toolCalls.map(async (tc) => {
+                    const fnName = tc.function?.name;
+                    let fnArgs = {};
+                    try { fnArgs = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {}; } catch (e) { fnArgs = {}; }
+                    const resultObj = await dispatchMetaTool(fnName, fnArgs);
+                    return { id: tc.id, fnName, resultObj };
+                })
+            );
 
-                const resultObj = await dispatchMetaTool(fnName, fnArgs);
+            for (const { id, fnName, resultObj } of toolResults) {
                 if (fnName === 'propose_write_operation' && resultObj && resultObj.status === 'ARMED_FOR_CONFIRMATION') {
                     armedActionThisTurn = window._aiAgentContext.pendingAction;
                 }
+                messages.push({ role: 'tool', tool_call_id: id, content: JSON.stringify(resultObj) });
+            }
 
-                messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(resultObj) });
+            if (armedActionThisTurn) {
+                finalText = `Ho verificato i dati e preparato l'operazione. Controlla i dettagli e gli eventuali avvisi qui sotto prima di confermare.`;
+                break;
             }
         }
 
         if (!finalText && !armedActionThisTurn) {
+            updateLiveLoaderStatus('Scrivo la risposta finale...');
             messages.push({ role: 'user', content: "Non chiamare altri tool. Sintetizza subito la risposta finale in italiano usando solo i dati già estratti." });
             const forcedResp = await callOpenRouterWithTools(apiKey, messages, true);
             finalText = (forcedResp.message?.content || '').trim();
-        }
-
-        if (!finalText && armedActionThisTurn) {
-            finalText = `Ho preparato l'operazione richiesta. Verifica i dettagli qui sotto prima di confermare.`;
         }
     }
 
@@ -1978,8 +1744,13 @@ async function processAiAgentQuery(userQuery) {
         return directGuide;
     }
 
+    // Attiva cache DB per la durata di questo singolo turno
+    _activeTurnTableCache = new Map();
+
     try {
+        const t0 = performance.now();
         const { finalText, armedAction } = await runAgenticLoop(rawQuery);
+        console.log(`⏱️ [VAIMUP AI] Turno completato in ${Math.round(performance.now() - t0)} ms`);
 
         window._aiChatHistory.push({ role: 'user', content: rawQuery });
         window._aiChatHistory.push({ role: 'model', content: finalText });
@@ -1996,6 +1767,8 @@ async function processAiAgentQuery(userQuery) {
         }
         console.error("❌ [VAIMUP AI ERROR]:", err);
         return `⚠️ Errore di comunicazione con il motore IA: ${escapeHtml(err.message)}`;
+    } finally {
+        _activeTurnTableCache = null;
     }
 }
 window.processAiAgentQuery = processAiAgentQuery;
