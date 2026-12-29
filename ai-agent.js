@@ -1,6 +1,6 @@
 // =========================================================================
-// 🤖 VAIMUP AUTONOMOUS AGENT v3.3 - DUAL-MODEL SPEED & ZERO FAILOVER WASTE
-// Tool Routing: gemini-3.8-flash (LOW) | Final Synthesis: gemini-3.5-flash-lite (MINIMAL)
+// 🤖 VAIMUP AUTONOMOUS AGENT v3.4 - ULTRA-FAST FLASH-LITE & 1-STEP HITL
+// Primario: gemini-3.5-flash-lite | Timeout 12s | Cooldown 503 | Zero Waste
 // =========================================================================
 
 if (!window._aiChatHistory) {
@@ -17,13 +17,23 @@ if (!window._aiAgentContext) {
     };
 }
 
-// Memoria modelli per sessione: evita di riprovare modelli che hanno risposto 403/404
-if (!window._aiBlockedModels) window._aiBlockedModels = new Set();
-if (!window._aiShortCache) window._aiShortCache = new Map(); // key -> { ts, data }
-const AI_READ_CACHE_TTL_MS = 20000; // 20s (invalidata subito dopo ogni scrittura)
+if (!window._aiBlockedModels) window._aiBlockedModels = new Set();      // 403 / 404 permanenti in sessione
+if (!window._aiCooldownModels) window._aiCooldownModels = new Map();   // 503 / 429 cooldown 60s
+if (!window._aiShortCache) window._aiShortCache = new Map();
+const AI_READ_CACHE_TTL_MS = 20000;
+const AI_MODEL_COOLDOWN_MS = 60000;
+const AI_FETCH_TIMEOUT_MS = 12000;
 
 function invalidateAiReadCache() {
     if (window._aiShortCache) window._aiShortCache.clear();
+}
+
+function isModelAvailable(model) {
+    if (window._aiBlockedModels.has(model)) return false;
+    const until = window._aiCooldownModels.get(model);
+    if (until && Date.now() < until) return false;
+    if (until && Date.now() >= until) window._aiCooldownModels.delete(model);
+    return true;
 }
 
 async function cachedGetAll(table) {
@@ -307,7 +317,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
     },
     {
         name: "run_business_analytics",
-        description: "Esegue analisi ufficiali (margini reali, volumi, RFM, cross-selling, bilancio mensile, report vendite, stagionalità) e simulazioni What-If (WHAT_IF_PRICE_CHANGE, WHAT_IF_BULK_PURCHASE per analisi acquisti prodotti da fornitore/carico unico a inizio anno, WHAT_IF_BREAK_EVEN, WHAT_IF_STAFF_SATURATION).",
+        description: "Esegue analisi ufficiali (margini reali, volumi, RFM, cross-selling, bilancio mensile, report vendite, stagionalità) e simulazioni What-If (WHAT_IF_PRICE_CHANGE, WHAT_IF_BULK_PURCHASE, WHAT_IF_BREAK_EVEN, WHAT_IF_STAFF_SATURATION).",
         parameters: {
             type: "OBJECT",
             properties: {
@@ -335,7 +345,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
     },
     {
         name: "check_scheduling_constraints",
-        description: "Verifica turni lavorativi, pause pranzo, chiusure/ferie, sovrapposizioni agenda ed eventuale disponibilità cabina.",
+        description: "Verifica turni lavorativi, pause pranzo, chiusure/ferie, sovrapposizioni agenda e disponibilità cabina. Utile solo se l'utente chiede esplicitamente di verificare slot liberi senza creare l'appuntamento.",
         parameters: {
             type: "OBJECT",
             properties: {
@@ -351,7 +361,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
     },
     {
         name: "propose_write_operation",
-        description: "Prepara (SENZA eseguire subito) INSERT, UPDATE o DELETE su qualsiasi tabella consentita con conferma HITL.",
+        description: "Prepara (SENZA eseguire subito) INSERT, UPDATE o DELETE su qualsiasi tabella consentita con conferma HITL. Per INSERT su appointments risolve automaticamente cliente, prezzo, durata, cabina (workstation_id o workstation_name) e verifica i vincoli orari in un solo passaggio.",
         parameters: {
             type: "OBJECT",
             properties: {
@@ -1154,7 +1164,11 @@ async function metaTool_propose_write_operation(params = {}) {
             const timeStr = resolveNaturalTime(fields.time);
             if (!timeStr) return { status: "MISSING_REQUIRED_FIELDS", missing: ['time (HH:MM valido)'], message: "Orario inizio non valido." };
 
-            const [inv, custs] = await Promise.all([getEnrichedInventoryData(), cachedGetAll('customers')]);
+            const [inv, custs, workstations] = await Promise.all([
+                getEnrichedInventoryData(),
+                cachedGetAll('customers'),
+                cachedGetAll('shared_workstations')
+            ]);
             const srvQuery = String(fields.service).toLowerCase().trim();
             const matchedSrv = inv.find(i => i.type === 'servizio' && (i.name.toLowerCase() === srvQuery || i.name.toLowerCase().includes(srvQuery)));
             const durMin = parseInt(fields.duration_minutes, 10) || (matchedSrv && parseInt(matchedSrv.duration_minutes, 10)) || 60;
@@ -1163,8 +1177,27 @@ async function metaTool_propose_write_operation(params = {}) {
             const operator = fields.assigned_user || (typeof currentUser !== 'undefined' && currentUser ? currentUser.username : 'admin');
             const matchedCust = custs.find(c => fuzzyTokensMatch(`${c.first_name || ''} ${c.last_name || ''}`, fields.cust_name));
 
-            const check = await metaTool_check_scheduling_constraints({ date: dateStr, start_time: timeStr, end_time: endTimeStr, operator });
+            // Risolvi eventuale postazione da ID, nome o required_workstations del servizio
+            let wsId = fields.workstation_id || null;
+            if (!wsId && fields.workstation_name) {
+                const ws = workstations.find(w => fuzzyTokensMatch(w.name, fields.workstation_name));
+                if (ws) wsId = ws.id;
+            }
+            if (!wsId && matchedSrv && Array.isArray(matchedSrv.required_workstations) && matchedSrv.required_workstations.length > 0) {
+                wsId = matchedSrv.required_workstations[0];
+            }
+
+            const check = await metaTool_check_scheduling_constraints({
+                date: dateStr, start_time: timeStr, end_time: endTimeStr, operator, workstation_id: wsId
+            });
             warnings = check.warnings || [];
+            if (warnings.length > 0 && check.suggested_free_slots_same_day?.length > 0) {
+                warnings.push(`Primi slot liberi il ${dateStr}: ${check.suggested_free_slots_same_day.join(', ')}`);
+            }
+
+            let notes = fields.notes || 'Creato tramite Assistente IA';
+            if (wsId) notes += ` [WS:${wsId}]`;
+            meta = wsId ? { workstation_id: wsId } : {};
 
             payload = {
                 id: crypto.randomUUID(), salon_id: salonId,
@@ -1172,9 +1205,10 @@ async function metaTool_propose_write_operation(params = {}) {
                 cust_id: matchedCust ? matchedCust.id : (fields.cust_id || null),
                 date: dateStr, time: timeStr, end_time: endTimeStr,
                 service: matchedSrv ? matchedSrv.name : fields.service,
-                price, assigned_user: operator, notes: fields.notes || 'Creato tramite Assistente IA'
+                price, assigned_user: operator, notes
             };
-            summaryText = `Nuovo appuntamento per ${payload.cust_name} il ${dateStr} (${timeStr} - ${endTimeStr}) • ${payload.service} (€ ${price.toFixed(2)}) • Op: ${operator}`;
+            const wsObj = wsId ? workstations.find(w => String(w.id) === String(wsId)) : null;
+            summaryText = `Nuovo appuntamento per ${payload.cust_name} il ${dateStr} (${timeStr} - ${endTimeStr}) • ${payload.service} (€ ${price.toFixed(2)}) • Op: ${operator}` + (wsObj ? ` • Postazione: ${wsObj.name}` : '');
         } else if (action === 'UPDATE') {
             const dateStr = fields.date ? resolveNaturalDate(fields.date) : existingRecord.date;
             const timeStr = fields.time ? (resolveNaturalTime(fields.time) || existingRecord.time) : (existingRecord.time || '09:00').substring(0, 5);
@@ -1186,6 +1220,9 @@ async function metaTool_propose_write_operation(params = {}) {
 
             const check = await metaTool_check_scheduling_constraints({ date: dateStr, start_time: timeStr, end_time: endTimeStr, operator, exclude_appointment_id: recordId });
             warnings = check.warnings || [];
+            if (warnings.length > 0 && check.suggested_free_slots_same_day?.length > 0) {
+                warnings.push(`Primi slot liberi il ${dateStr}: ${check.suggested_free_slots_same_day.join(', ')}`);
+            }
 
             payload = {
                 cust_name: fields.cust_name || existingRecord.cust_name,
@@ -1346,7 +1383,7 @@ async function dispatchMetaTool(name, args = {}) {
 }
 
 // -------------------------------------------------------------------------
-// 6. MOTORE LLM DUAL-TIER ULTRA-VELOCE (3.8-flash per Tool + 3.5-flash-lite per Sintesi)
+// 6. MOTORE LLM ULTRA-VELOCE (3.5-FLASH-LITE PRIMARIO + TIMEOUT + COOLDOWN)
 // -------------------------------------------------------------------------
 function buildStaticSystemInstruction() {
     return `Sei l'Assistente Executive Autonomo di "VaiMUp", copilota gestionale per titolari e staff del salone.
@@ -1354,11 +1391,13 @@ Parli con il gestore/staff, mai come call center verso clienti esterni. Tono: na
 
 REGOLE FERREE ANTI-ALLUCINAZIONE E VELOCITÀ:
 1. NON inventare MAI numeri, prezzi, ID, giacenze, incassi, appuntamenti o date. Chiama i tool per leggere i dati reali.
-2. NON fare MAI somme o moltiplicazioni a mente: usa \`query_data\` con \`aggregation\` o \`run_business_analytics\`. Per analisi acquisti prodotti da fornitori / carico unico ad inizio anno usa \`run_business_analytics(analysis_type="WHAT_IF_BULK_PURCHASE", ...)\`.
-3. RAGIONAMENTO TEMPORALE E DURATE: converti espressioni naturali ("dopodomani", "1 ora e 20 minuti" -> 80 min, "quello del 14") in YYYY-MM-DD / HH:MM / minuti esatti usando la data di contesto del messaggio utente.
+2. NON fare MAI somme o moltiplicazioni a mente: usa \`query_data\` con \`aggregation\` o \`run_business_analytics\`. Per analisi acquisti prodotti / carico unico a inizio anno usa \`run_business_analytics(analysis_type="WHAT_IF_BULK_PURCHASE", ...)\`.
+3. RAGIONAMENTO TEMPORALE E DURATE: converti espressioni naturali ("dopodomani", "1 ora e 20 minuti" -> 80 min, "quello del 14") in YYYY-MM-DD / HH:MM / minuti esatti usando la data nel messaggio utente.
 4. ESEGUE TOOL IN PARALLELO quando servono più tabelle contemporaneamente.
-5. PRODOTTI/SERVIZI: \`inventory\` NON ha colonna \`price\` su Supabase (i prezzi stanno in \`price_history\`). \`query_data\` su \`inventory\` restituisce già \`current_price\`, \`current_cost\`, \`real_stock\`. Per creare/modificare articoli usa \`propose_write_operation(table="inventory", ...)\` con \`price\` (e opz. \`cost\`, \`stock\`) in \`fields_json\`.
-6. APPUNTAMENTI: \`query_data\` su \`appointments\` esclude di default \`Pausa Pranzo\` e \`Chiusura / Ferie\`. Prima di proporre inserimenti o spostamenti, verifica \`check_scheduling_constraints\`.
+5. PRODOTTI/SERVIZI: \`inventory\` NON ha colonna \`price\` su Supabase (i prezzi stanno in \`price_history\`). Per creare/modificare articoli usa \`propose_write_operation(table="inventory", ...)\` con \`price\` (e opz. \`cost\`, \`stock\`) in \`fields_json\`.
+6. APPUNTAMENTI (1 SOLO STEP PER NUOVI INSERIMENTI):
+   - Per CREARE un nuovo appuntamento (\`INSERT\`) con cliente/data/ora/servizio noti, chiama DIRETTAMENTE \`propose_write_operation(action="INSERT", table="appointments", fields_json=...)\`: il sistema risolve automaticamente cliente, prezzo, durata, postazione e verifica i vincoli orari! NON fare giri inutili di \`query_data\` o \`check_scheduling_constraints\` prima dell'INSERT, a meno che non manchi l'operatore/postazione e l'utente chieda di cercarne uno.
+   - Per MODIFICARE/ELIMINARE un appuntamento esistente di cui non hai l'ID, cerca prima l'ID con \`query_data(table="appointments", search_text=...)\` e poi chiama \`propose_write_operation\`.
 7. CAMPI MANCANTI: se mancano campi essenziali per creare un record, chiedi all'utente prima di armare la conferma.
 8. CONFERMA UMANA (HITL): quando \`propose_write_operation\` restituisce \`ARMED_FOR_CONFIRMATION\`, la card coi pulsanti viene mostrata automaticamente. Non generare HTML.
 
@@ -1382,7 +1421,6 @@ function buildDynamicTurnPrefix() {
 
 function buildGeminiConfigForModel(model, isSynthesisOnly) {
     if (model === 'gemini-3.5-flash-lite') {
-        // 3.5-flash-lite: non accetta temperature personalizzata; supporta thinkingLevel MINIMAL/LOW
         return {
             maxOutputTokens: 3072,
             thinkingConfig: { thinkingLevel: isSynthesisOnly ? "MINIMAL" : "LOW" }
@@ -1391,15 +1429,14 @@ function buildGeminiConfigForModel(model, isSynthesisOnly) {
     if (model === 'gemini-helium') {
         return {
             temperature: 0.1,
-            maxOutputTokens: 4096,
+            maxOutputTokens: 3072,
             thinkingConfig: { thinkingLevel: isSynthesisOnly ? "MINIMAL" : "LOW" }
         };
     }
-    if (model === 'gemini-3.8-flash' || model === 'gemini-4-hydrogen' || model === 'gemini-3.6-flash') {
-        // Nota: 3.8-flash e 4-hydrogen non supportano MINIMAL, usano LOW per massima velocità
+    if (model === 'gemini-3.8-flash' || model === 'gemini-4-hydrogen') {
         return {
             temperature: 0.1,
-            maxOutputTokens: 4096,
+            maxOutputTokens: 3072,
             thinkingConfig: { thinkingLevel: "LOW" }
         };
     }
@@ -1409,18 +1446,21 @@ function buildGeminiConfigForModel(model, isSynthesisOnly) {
 async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = 'tool_step') {
     const isSynthesisOnly = (mode === 'synthesis_only');
 
-    // Dual-Tier:
-    // - Tool planning: gemini-3.8-flash (#1 tool accuracy, attivo subito senza 403) -> 3.5-flash-lite -> helium -> hydrogen
-    // - Sintesi finale: gemini-3.5-flash-lite (MINIMAL, ~1s!) -> 3.8-flash -> helium -> 2.5-flash-lite
-    const baseCascade = isSynthesisOnly
-        ? ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-helium", "gemini-2.5-flash-lite"]
-        : ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen", "gemini-2.5-flash-lite"];
-
-    const models = baseCascade.filter(m => !window._aiBlockedModels.has(m));
-    const effectiveModels = models.length > 0 ? models : ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+    // Ordine ottimizzato per velocità reale e affidabilità:
+    // 1. gemini-3.5-flash-lite (~0.6s - 1.5s, stabile, zero 503 persistenti)
+    // 2. gemini-2.5-flash-lite (fallback veloce)
+    // 3. gemini-3.8-flash (se non in cooldown 503)
+    // 4. gemini-helium (fallback finale)
+    const baseCascade = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-helium"];
+    let models = baseCascade.filter(isModelAvailable);
+    if (models.length === 0) {
+        // Se tutti in cooldown 503 temporaneo, riprova flash-lite
+        window._aiCooldownModels.clear();
+        models = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
+    }
 
     let lastError = null;
-    for (const model of effectiveModels) {
+    for (const model of models) {
         const body = {
             system_instruction: { parts: [{ text: systemInstruction }] },
             contents,
@@ -1434,11 +1474,16 @@ async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = '
         const tCall = performance.now();
         try {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-            const res = await fetch(url, {
+            const fetchOpts = {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body)
-            });
+            };
+            if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+                fetchOpts.signal = AbortSignal.timeout(AI_FETCH_TIMEOUT_MS);
+            }
+
+            const res = await fetch(url, fetchOpts);
 
             if (res.ok) {
                 const data = await res.json();
@@ -1452,13 +1497,19 @@ async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = '
                 const errTxt = await res.text();
                 lastError = `${model} HTTP ${res.status}: ${errTxt.substring(0, 180)}`;
                 console.warn(`[Gemini Failover] ${lastError}`);
-                // Se il modello non è autorizzato/trovato (403/404), escludilo per tutta la sessione!
                 if (res.status === 403 || res.status === 404) {
                     window._aiBlockedModels.add(model);
+                } else if (res.status === 503 || res.status === 429) {
+                    window._aiCooldownModels.set(model, Date.now() + AI_MODEL_COOLDOWN_MS);
                 }
             }
         } catch (err) {
-            lastError = `${model}: ${err.message}`;
+            const isTimeout = err.name === 'TimeoutError' || err.name === 'AbortError';
+            lastError = `${model}: ${isTimeout ? 'timeout 12s' : err.message}`;
+            console.warn(`[Gemini Network/Timeout] ${lastError}`);
+            if (isTimeout) {
+                window._aiCooldownModels.set(model, Date.now() + AI_MODEL_COOLDOWN_MS);
+            }
         }
     }
     throw new Error(lastError || "Tutti i modelli Gemini Free Tier hanno risposto con errore.");
@@ -1522,7 +1573,7 @@ async function callOpenRouterWithTools(apiKey, messages, disableTools = false) {
         if (!modelId || tried.has(modelId)) return null;
         tried.add(modelId);
 
-        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        const fetchOpts = {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -1538,8 +1589,12 @@ async function callOpenRouterWithTools(apiKey, messages, disableTools = false) {
                 temperature: 0.1,
                 max_tokens: 3072
             })
-        });
+        };
+        if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+            fetchOpts.signal = AbortSignal.timeout(AI_FETCH_TIMEOUT_MS);
+        }
 
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', fetchOpts);
         if (res.ok) {
             const data = await res.json();
             const msg = data?.choices?.[0]?.message;
@@ -1587,10 +1642,7 @@ async function runAgenticLoop(rawQuery) {
         turnContents.push({ role: 'user', parts: [{ text: userMessageWithContext }] });
 
         for (let step = 0; step < MAX_STEPS; step++) {
-            // Step 0 usa 3.8-flash per precisione sui tool; se ha già raccolto i dati in step >= 1,
-            // lascia che la sintesi finale avvenga rapidamente
-            const mode = step === 0 ? 'tool_step' : 'tool_step';
-            const resp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, mode);
+            const resp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, 'tool_step');
             const parts = resp.content.parts || [];
 
             const fnCalls = parts.filter(p => p.functionCall && p.functionCall.name);
@@ -1635,7 +1687,6 @@ async function runAgenticLoop(rawQuery) {
 
             turnContents.push({ role: 'user', parts: responseParts });
 
-            // ⚡ Fast-path per run_business_analytics concluso senza errori: passa subito alla sintesi ultra-rapida su 3.5-flash-lite!
             if (hasOnlyAnalyticsOrQuery && toolResults.some(r => r.fnName === 'run_business_analytics' && !r.resultObj?.error && r.resultObj?.status !== 'PRODUCT_NOT_FOUND' && r.resultObj?.status !== 'NO_MATCHING_ITEMS')) {
                 updateLiveLoaderStatus('Scrivo la risposta...');
                 const fastSynth = await callGeminiWithTools(apiKey, systemInstruction, turnContents, 'synthesis_only');
@@ -1912,6 +1963,20 @@ async function confirmAiPendingAction(btnElement = null) {
             } else if (action === 'INSERT') {
                 const res = await window.universalQuery({ action: 'INSERT', table: 'appointments', data: payload });
                 const savedId = res?.lastInsertRowid || res?.id || targetId;
+                if (meta?.workstation_id) {
+                    await window.universalQuery({
+                        action: 'BOOK_WORKSTATION_ATOMIC',
+                        data: {
+                            workstationId: meta.workstation_id,
+                            date: payload.date,
+                            startTime: payload.time,
+                            endTime: payload.end_time,
+                            appointmentId: savedId,
+                            operatorName: payload.assigned_user,
+                            notes: `Appuntamento: ${payload.cust_name} (${payload.service})`
+                        }
+                    }).catch(() => {});
+                }
                 window._aiAgentContext.lastAppointment = { ...payload, id: savedId };
                 window._aiAgentContext.lastAppointmentId = savedId;
                 window._aiAgentContext.lastCustomer = payload.cust_name;
