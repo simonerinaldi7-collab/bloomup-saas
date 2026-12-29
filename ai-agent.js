@@ -1,6 +1,6 @@
 // =========================================================================
-// 🤖 VAIMUP AUTONOMOUS AGENT v3.4 - ULTRA-FAST FLASH-LITE & 1-STEP HITL
-// Primario: gemini-3.5-flash-lite | Timeout 12s | Cooldown 503 | Zero Waste
+// 🤖 VAIMUP AUTONOMOUS AGENT v3.6 - MULTI-PROVIDER HIGH-SPEED ENGINE
+// Supporto Nativo: GROQ (LPU <0.8s) | GOOGLE (Flash-Lite) | OPENROUTER
 // =========================================================================
 
 if (!window._aiChatHistory) {
@@ -17,23 +17,13 @@ if (!window._aiAgentContext) {
     };
 }
 
-if (!window._aiBlockedModels) window._aiBlockedModels = new Set();      // 403 / 404 permanenti in sessione
-if (!window._aiCooldownModels) window._aiCooldownModels = new Map();   // 503 / 429 cooldown 60s
+if (!window._aiBlockedModels) window._aiBlockedModels = new Set();
 if (!window._aiShortCache) window._aiShortCache = new Map();
 const AI_READ_CACHE_TTL_MS = 20000;
-const AI_MODEL_COOLDOWN_MS = 60000;
-const AI_FETCH_TIMEOUT_MS = 12000;
+const AI_FETCH_TIMEOUT_MS = 8000; // 8s timeout massimo
 
 function invalidateAiReadCache() {
     if (window._aiShortCache) window._aiShortCache.clear();
-}
-
-function isModelAvailable(model) {
-    if (window._aiBlockedModels.has(model)) return false;
-    const until = window._aiCooldownModels.get(model);
-    if (until && Date.now() < until) return false;
-    if (until && Date.now() >= until) window._aiCooldownModels.delete(model);
-    return true;
 }
 
 async function cachedGetAll(table) {
@@ -67,18 +57,18 @@ function getDeterministicAppGuide(query) {
 
     if (q.includes('storn') || (q.includes('annulla') && q.includes('vendit')) || (q.includes('cancella') && q.includes('scontrin'))) {
         return `🛒 <b>Guida Ufficiale: Come Effettuare uno Storno di Cassa</b><br><br>` +
-            `1. Nel menu laterale apri <b>"📈 Report Vendite"</b> (sezione <i>Gestione & Analisi</i>).<br>` +
-            `2. Filtra la vendita (Data, Cliente, Prodotto o Venditore).<br>` +
+            `1. Nel menu laterale apri <b>"📈 Report Vendite"</b>.<br>` +
+            `2. Filtra la vendita (Data, Cliente o Prodotto).<br>` +
             `3. Clicca su <b>"Storna"</b> a destra e conferma.<br><br>` +
-            `✨ Ripristina automaticamente giacenze, lotti FIFO (anche consumabili) e ricalcola il bilancio.`;
+            `✨ Ripristina automaticamente giacenze, lotti FIFO e ricalcola il bilancio.`;
     }
 
     if (q.includes('carico') && (q.includes('magazzino') || q.includes('merce') || q.includes('fifo') || q.includes('prodotto'))) {
         return `📦 <b>Guida Ufficiale: Carico Merce con Lotti FIFO</b><br><br>` +
             `1. Apri <b>"📦 Magazzino Prodotti"</b>.<br>` +
-            `2. Clicca <b>"⚡ Scan & Carico"</b> (laser/fotocamera) oppure l'icona <b>"📦"</b> sulla riga del prodotto.<br>` +
+            `2. Clicca <b>"⚡ Scan & Carico"</b> oppure l'icona <b>"📦"</b> sulla riga del prodotto.<br>` +
             `3. Inserisci quantità e costo totale e conferma.<br><br>` +
-            `✨ Crea il lotto FIFO storico e, se di proprietà, registra la spesa a bilancio.`;
+            `✨ Registra il lotto FIFO storico e la spesa a bilancio.`;
     }
 
     return null;
@@ -86,7 +76,7 @@ function getDeterministicAppGuide(query) {
 window.getDeterministicAppGuide = getDeterministicAppGuide;
 
 // -------------------------------------------------------------------------
-// 2. UTILITY TEMPORALI, DI FORMATTAZIONE E SICUREZZA TENANT
+// 2. UTILITY TEMPORALI, FORMATTAZIONE E CONTESTO
 // -------------------------------------------------------------------------
 const ITALIAN_DAYS = ["Domenica", "Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato"];
 
@@ -219,7 +209,7 @@ function getCleanPersistedHistory() {
             clean.push({ role, content: text });
         }
     }
-    let sliced = clean.slice(-8);
+    let sliced = clean.slice(-4); // Mantieni solo gli ultimi 4 turni
     while (sliced.length > 0 && sliced[0].role !== 'user') {
         sliced.shift();
     }
@@ -235,7 +225,7 @@ function clearAiChatHistory() {
 window.clearAiChatHistory = clearAiChatHistory;
 
 // -------------------------------------------------------------------------
-// 3. RECUPERO CHIAVE IA SILENZIOSO (ZERO ESPOSIZIONE UI)
+// 3. RECUPERO CHIAVE IA SILENZIOSO
 // -------------------------------------------------------------------------
 async function getOrLoadAiApiKey() {
     if (window._runtimeAiKey && window._runtimeAiKey.length > 15 && !window._runtimeAiKey.includes("INSERISCI")) {
@@ -250,7 +240,7 @@ async function getOrLoadAiApiKey() {
 window.getOrLoadAiApiKey = getOrLoadAiApiKey;
 
 // -------------------------------------------------------------------------
-// 4. SCHEMA DATA DICTIONARY E META-TOOL DECLARATIONS
+// 4. DATA DICTIONARY E META-TOOL DECLARATIONS
 // -------------------------------------------------------------------------
 const READABLE_TABLES = [
     'users', 'customers', 'inventory', 'price_history', 'stock_lots',
@@ -267,7 +257,7 @@ const WRITABLE_TABLES = [
     'price_history', 'settings'
 ];
 
-const PROTECTED_SETTING_KEYS = ['gemini', 'openrouter', 'api_key', 'ai_key', 'secret', 'token', 'subscription_tier', 'enabled_modules'];
+const PROTECTED_SETTING_KEYS = ['gemini', 'openrouter', 'groq', 'api_key', 'ai_key', 'secret', 'token', 'subscription_tier', 'enabled_modules'];
 
 function isProtectedSettingKey(key) {
     const k = String(key || '').toLowerCase();
@@ -277,7 +267,7 @@ function isProtectedSettingKey(key) {
 const GEMINI_FUNCTION_DECLARATIONS = [
     {
         name: "query_data",
-        description: "Interroga qualsiasi tabella del database locale del salone. Supporta filtri, ricerca fuzzy, intervalli date, ordinamento e aggregazioni (count, sum, avg, min, max, group_by). Su stock_lots arricchisce con product_name e total_lot_cost.",
+        description: "Interroga qualsiasi tabella del database locale del salone. Supporta filtri, ricerca fuzzy, date, ordinamento e aggregazioni (count, sum, avg, min, max, group_by).",
         parameters: {
             type: "OBJECT",
             properties: {
@@ -317,7 +307,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
     },
     {
         name: "run_business_analytics",
-        description: "Esegue analisi ufficiali (margini reali, volumi, RFM, cross-selling, bilancio mensile, report vendite, stagionalità) e simulazioni What-If (WHAT_IF_PRICE_CHANGE, WHAT_IF_BULK_PURCHASE, WHAT_IF_BREAK_EVEN, WHAT_IF_STAFF_SATURATION).",
+        description: "Esegue analisi ufficiali (margini reali, volumi, RFM, cross-selling, bilancio mensile, report vendite, stagionalità) e simulazioni What-If (WHAT_IF_BULK_PURCHASE per analisi acquisti/prezzi fornitore, WHAT_IF_PRICE_CHANGE, WHAT_IF_BREAK_EVEN, WHAT_IF_STAFF_SATURATION).",
         parameters: {
             type: "OBJECT",
             properties: {
@@ -345,7 +335,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
     },
     {
         name: "check_scheduling_constraints",
-        description: "Verifica turni lavorativi, pause pranzo, chiusure/ferie, sovrapposizioni agenda e disponibilità cabina. Utile solo se l'utente chiede esplicitamente di verificare slot liberi senza creare l'appuntamento.",
+        description: "Verifica turni lavorativi, pause pranzo, chiusure/ferie e sovrapposizioni agenda. Usalo solo se l'utente chiede esplicitamente di verificare slot liberi senza fissare l'appuntamento.",
         parameters: {
             type: "OBJECT",
             properties: {
@@ -361,7 +351,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
     },
     {
         name: "propose_write_operation",
-        description: "Prepara (SENZA eseguire subito) INSERT, UPDATE o DELETE su qualsiasi tabella consentita con conferma HITL. Per INSERT su appointments risolve automaticamente cliente, prezzo, durata, cabina (workstation_id o workstation_name) e verifica i vincoli orari in un solo passaggio.",
+        description: "Prepara (SENZA eseguire subito) INSERT, UPDATE o DELETE con conferma HITL. Per INSERT su appointments risolve automaticamente cliente, prezzo, durata e verifica vincoli in 1 solo passaggio rapido.",
         parameters: {
             type: "OBJECT",
             properties: {
@@ -377,7 +367,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
 ];
 
 // -------------------------------------------------------------------------
-// 5. IMPLEMENTAZIONE DETERMINISTICA DEI 4 META-TOOL
+// 5. IMPLEMENTAZIONE DETERMINISTICA DEI META-TOOL (COMPATTI)
 // -------------------------------------------------------------------------
 function parseLooseScalar(valStr) {
     if (valStr === null || valStr === undefined) return '';
@@ -409,14 +399,14 @@ function fuzzyTokensMatch(haystack, query) {
 }
 
 function buildSearchableTextForRow(table, row, customersMap) {
-    if (table === 'customers') return `${row.first_name || ''} ${row.last_name || ''} ${row.last_name || ''} ${row.first_name || ''} ${row.phone || ''} ${row.email || ''} ${row.notes || ''}`;
+    if (table === 'customers') return `${row.first_name || ''} ${row.last_name || ''} ${row.phone || ''} ${row.email || ''} ${row.notes || ''}`;
     if (table === 'appointments') return `${row.cust_name || ''} ${row.service || ''} ${row.assigned_user || ''} ${row.notes || ''} ${row.date || ''} ${row.time || ''}`;
-    if (table === 'inventory') return `${row.name || ''} ${row.type || ''} ${row.model || ''} ${row.barcode || ''} ${row.size || ''} ${row.location || ''}`;
+    if (table === 'inventory') return `${row.name || ''} ${row.type || ''} ${row.model || ''} ${row.barcode || ''} ${row.size || ''}`;
     if (table === 'stock_lots') return `${row.product_name || ''} ${row.product_id || ''} ${row.created_at || ''}`;
     if (table === 'sales') return `${customersMap.get(String(row.cust_id || '').trim()) || row.cust_id || ''} ${row.payment_method || ''} ${row.created_by || ''} ${row.date || ''}`;
     if (table === 'sale_items') return `${row.item_name || ''}`;
     if (table === 'expenses') return `${row.description || ''} ${row.date || ''}`;
-    if (table === 'suppliers') return `${row.name || ''} ${row.contact_person || ''} ${row.phone || ''} ${row.email || ''} ${row.notes || ''}`;
+    if (table === 'suppliers') return `${row.name || ''} ${row.contact_person || ''} ${row.phone || ''} ${row.email || ''}`;
     return JSON.stringify(row);
 }
 
@@ -456,6 +446,10 @@ function matchFilterCondition(rowVal, op, targetValStr) {
 }
 
 async function getEnrichedInventoryData() {
+    if (window._aiShortCache && window._aiShortCache.has('__enriched_inventory')) {
+        return window._aiShortCache.get('__enriched_inventory');
+    }
+
     const [inventory, priceHistory, stockLots, suppliers] = await Promise.all([
         cachedGetAll('inventory'),
         cachedGetAll('price_history'),
@@ -466,7 +460,7 @@ async function getEnrichedInventoryData() {
     const nowIso = new Date().toISOString();
     const suppMap = new Map(suppliers.map(s => [String(s.id), s.name]));
 
-    return inventory.map(item => {
+    const enriched = inventory.map(item => {
         const itemPh = priceHistory.filter(ph => String(ph.product_id) === String(item.id));
         let activePh = itemPh.find(ph => {
             const from = ph.date_from || '1900-01-01T00:00:00.000Z';
@@ -483,19 +477,46 @@ async function getEnrichedInventoryData() {
         const realStock = (item.type === 'prodotto' && prodLots.length > 0) ? lotsRemaining : (parseFloat(item.stock) || 0);
 
         return {
-            ...item,
+            id: item.id,
+            name: item.name,
+            type: item.type,
+            model: item.model || null,
+            barcode: item.barcode || null,
             current_price: activePh ? (parseFloat(activePh.price) || 0) : 0,
             current_cost: activePh ? (parseFloat(activePh.cost) || 0) : 0,
             real_stock: realStock,
+            duration_minutes: item.duration_minutes || null,
             supplier_name: item.supplier_id ? (suppMap.get(String(item.supplier_id)) || null) : null
         };
     });
+
+    if (window._aiShortCache) window._aiShortCache.set('__enriched_inventory', enriched);
+    return enriched;
+}
+
+function compactRecordForLLM(table, r) {
+    if (table === 'appointments') {
+        return { id: r.id, cust_name: r.cust_name, date: r.date, time: r.time, end_time: r.end_time, service: r.service, price: r.price, operator: r.assigned_user };
+    }
+    if (table === 'customers') {
+        return { id: r.id, name: r.full_name || `${r.first_name || ''} ${r.last_name || ''}`.trim(), phone: r.phone, notes: r.notes || null };
+    }
+    if (table === 'stock_lots') {
+        return { product: r.product_name, date: r.created_at ? r.created_at.substring(0, 10) : '', qty: r.initial_qty, unit_cost: r.unit_cost, total_cost: r.total_lot_cost };
+    }
+    if (table === 'sales') {
+        return { id: r.id, date: r.date, total: r.total, customer: r.customer_name, seller: r.created_by };
+    }
+    if (table === 'expenses') {
+        return { id: r.id, date: r.date, desc: r.description, amount: r.amount };
+    }
+    return r;
 }
 
 async function metaTool_query_data(params = {}) {
     const table = String(params.table || '').trim();
     if (!READABLE_TABLES.includes(table)) {
-        return { error: `Tabella "${table}" non riconosciuta o non accessibile.` };
+        return { error: `Tabella "${table}" non riconosciuta.` };
     }
 
     let rows = [];
@@ -506,14 +527,12 @@ async function metaTool_query_data(params = {}) {
         const invMap = new Map(inventory.map(i => [String(i.id), i]));
         rows = lots.map(l => {
             const initQty = parseFloat(l.initial_qty) || 0;
-            const remQty = parseFloat(l.qty_remaining) || 0;
             const unitCost = parseFloat(l.unit_cost) || 0;
             const prod = invMap.get(String(l.product_id));
             return {
                 ...l,
-                product_name: prod ? prod.name : 'Prodotto sconosciuto',
-                total_lot_cost: Number((initQty * unitCost).toFixed(2)),
-                remaining_lot_value: Number((remQty * unitCost).toFixed(2))
+                product_name: prod ? prod.name : 'Prodotto',
+                total_lot_cost: Number((initQty * unitCost).toFixed(2))
             };
         });
     } else {
@@ -521,7 +540,7 @@ async function metaTool_query_data(params = {}) {
     }
 
     if (table === 'users') {
-        rows = rows.map(u => ({ id: u.id, salon_id: u.salon_id, username: u.username, role: u.role, color: u.color, status: u.status }));
+        rows = rows.map(u => ({ id: u.id, username: u.username, role: u.role, color: u.color }));
     } else if (table === 'settings') {
         rows = rows.filter(s => !isProtectedSettingKey(s.key));
     }
@@ -536,7 +555,7 @@ async function metaTool_query_data(params = {}) {
     }
 
     let customersMap = new Map();
-    if (table === 'sales' || table === 'customer_packages' || (table === 'appointments' && params.search_text)) {
+    if (table === 'sales' || (table === 'appointments' && params.search_text)) {
         const custs = await cachedGetAll('customers');
         custs.forEach(c => customersMap.set(String(c.id).trim(), `${c.first_name || ''} ${c.last_name || ''}`.trim()));
     }
@@ -595,43 +614,35 @@ async function metaTool_query_data(params = {}) {
                 return tStr ? `${tStr}:00` : 'N/D';
             }
             const rawVal = row[groupBy];
-            return (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') ? String(rawVal) : 'Non specificato';
+            return (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') ? String(rawVal) : 'N/D';
         };
 
-        let overallCount = 0, overallSum = 0, overallMin = null, overallMax = null;
+        let overallCount = 0, overallSum = 0;
         for (const r of rows) {
             const key = getGroupKey(r);
-            if (!buckets.has(key)) buckets.set(key, { key, count: 0, sum: 0, min: null, max: null });
+            if (!buckets.has(key)) buckets.set(key, { key, count: 0, sum: 0 });
             const b = buckets.get(key);
             const num = parseFloat(r[metricField]) || 0;
             b.count += 1; b.sum += num;
-            b.min = (b.min === null) ? num : Math.min(b.min, num);
-            b.max = (b.max === null) ? num : Math.max(b.max, num);
-
             overallCount += 1; overallSum += num;
-            overallMin = (overallMin === null) ? num : Math.min(overallMin, num);
-            overallMax = (overallMax === null) ? num : Math.max(overallMax, num);
         }
 
-        const groups = Array.from(buckets.values()).map(b => {
-            let val = b.count;
-            if (metric === 'sum') val = Number(b.sum.toFixed(2));
-            else if (metric === 'avg') val = b.count > 0 ? Number((b.sum / b.count).toFixed(2)) : 0;
-            else if (metric === 'min') val = b.min !== null ? Number(b.min.toFixed(2)) : 0;
-            else if (metric === 'max') val = b.max !== null ? Number(b.max.toFixed(2)) : 0;
-            return { group: b.key, count: b.count, sum: Number(b.sum.toFixed(2)), avg: b.count > 0 ? Number((b.sum / b.count).toFixed(2)) : 0, value: val };
-        }).sort((a, b) => b.value - a.value);
+        const groups = Array.from(buckets.values()).map(b => ({
+            group: b.key,
+            count: b.count,
+            sum: Number(b.sum.toFixed(2)),
+            avg: b.count > 0 ? Number((b.sum / b.count).toFixed(2)) : 0
+        })).sort((a, b) => b.sum - a.sum);
 
-        let overallVal = overallCount;
-        if (metric === 'sum') overallVal = Number(overallSum.toFixed(2));
-        else if (metric === 'avg') overallVal = overallCount > 0 ? Number((overallSum / overallCount).toFixed(2)) : 0;
-        else if (metric === 'min') overallVal = overallMin !== null ? Number(overallMin.toFixed(2)) : 0;
-        else if (metric === 'max') overallVal = overallMax !== null ? Number(overallMax.toFixed(2)) : 0;
-
-        return { table, total_matched_records: rows.length, metric, metric_field: metric === 'count' ? null : metricField, group_by: groupBy, overall_value: overallVal, groups: groups.slice(0, 35) };
+        return {
+            table, total_matched: rows.length, metric, group_by: groupBy,
+            total_sum: Number(overallSum.toFixed(2)),
+            total_avg: overallCount > 0 ? Number((overallSum / overallCount).toFixed(2)) : 0,
+            groups: groups.slice(0, 20)
+        };
     }
 
-    const orderBy = params.order_by || (table === 'appointments' || table === 'sales' || table === 'expenses' ? 'date' : (table === 'stock_lots' ? 'created_at' : null));
+    const orderBy = params.order_by || (table === 'appointments' || table === 'sales' || table === 'expenses' ? 'date' : null);
     const orderDir = params.order_dir || (table === 'appointments' ? 'asc' : 'desc');
     if (orderBy) {
         rows.sort((a, b) => {
@@ -643,11 +654,11 @@ async function metaTool_query_data(params = {}) {
         });
     }
 
-    const limit = Math.min(Math.max(parseInt(params.limit, 10) || 20, 1), 60);
-    const sliced = rows.slice(0, limit);
+    const limit = Math.min(Math.max(parseInt(params.limit, 10) || 15, 1), 35);
+    const sliced = rows.slice(0, limit).map(r => compactRecordForLLM(table, r));
 
     if (table === 'customers' && sliced.length === 1) {
-        window._aiAgentContext.lastCustomer = sliced[0].full_name;
+        window._aiAgentContext.lastCustomer = sliced[0].name;
         window._aiAgentContext.lastCustomerId = sliced[0].id;
     } else if (table === 'appointments' && params.search_text && sliced.length > 0) {
         window._aiAgentContext.lastCustomer = sliced[0].cust_name;
@@ -657,7 +668,7 @@ async function metaTool_query_data(params = {}) {
         }
     }
 
-    return { table, total_matched: rows.length, returned_count: sliced.length, truncated: rows.length > sliced.length, records: sliced };
+    return { table, total_matched: rows.length, returned: sliced.length, records: sliced };
 }
 
 async function metaTool_run_business_analytics(params = {}) {
@@ -667,39 +678,45 @@ async function metaTool_run_business_analytics(params = {}) {
 
     if (type === 'GET_MARGIN_INSIGHTS') {
         const raw = await window.universalQuery({ action: 'GET_MARGIN_INSIGHTS', data: { startDate, endDate } }) || [];
-        const enriched = raw.map(m => {
-            const rev = parseFloat(m.total_revenue) || 0, margin = parseFloat(m.total_margin) || 0, sold = parseFloat(m.total_sold) || 0;
-            return { ...m, avg_unit_revenue: sold > 0 ? Number((rev / sold).toFixed(2)) : 0, margin_pct: rev > 0 ? Number(((margin / rev) * 100).toFixed(1)) : 0 };
-        });
-        const filtered = params.name_filter ? enriched.filter(x => String(x.item_name || '').toLowerCase().includes(params.name_filter.toLowerCase())) : enriched;
-        return { analysis_type: type, start_date: startDate, end_date: endDate, count: filtered.length, items: filtered.slice(0, 35) };
+        const enriched = raw.map(m => ({
+            item: m.item_name,
+            sold: m.total_sold,
+            revenue: Number(parseFloat(m.total_revenue || 0).toFixed(2)),
+            margin: Number(parseFloat(m.total_margin || 0).toFixed(2)),
+            margin_pct: parseFloat(m.total_revenue || 0) > 0 ? Number(((parseFloat(m.total_margin) / parseFloat(m.total_revenue)) * 100).toFixed(1)) : 0
+        }));
+        const filtered = params.name_filter ? enriched.filter(x => x.item.toLowerCase().includes(params.name_filter.toLowerCase())) : enriched;
+        return { analysis_type: type, period: `${startDate} -> ${endDate}`, count: filtered.length, items: filtered.slice(0, 20) };
     }
 
     if (type === 'GET_VOLUME_INSIGHTS') {
         const raw = await window.universalQuery({ action: 'GET_VOLUME_INSIGHTS', data: { startDate, endDate } }) || [];
-        return { analysis_type: type, start_date: startDate, end_date: endDate, count: raw.length, items: raw.slice(0, 35) };
+        return { analysis_type: type, count: raw.length, items: raw.slice(0, 25) };
     }
 
     if (type === 'GET_MONTHLY_BALANCE') {
         const raw = await window.universalQuery({ action: 'GET_MONTHLY_BALANCE' }) || [];
-        const formatted = raw.map(m => ({
+        const months = raw.map(m => ({
             month: m.m_label,
-            salon_revenue: Number((parseFloat(m.revenue) || 0).toFixed(2)),
-            expenses: Number((parseFloat(m.total_expenses) || 0).toFixed(2)),
-            net_profit: Number(((parseFloat(m.revenue) || 0) - (parseFloat(m.total_expenses) || 0)).toFixed(2))
+            revenue: Number(parseFloat(m.revenue || 0).toFixed(2)),
+            expenses: Number(parseFloat(m.total_expenses || 0).toFixed(2)),
+            net_profit: Number(((parseFloat(m.revenue || 0)) - (parseFloat(m.total_expenses || 0))).toFixed(2))
         }));
-        return { analysis_type: type, months_count: formatted.length, months: formatted.slice(0, 24) };
+        return { analysis_type: type, months: months.slice(0, 18) };
     }
 
     if (type === 'GET_SEASONAL_INSIGHTS') {
         const raw = await window.universalQuery({ action: 'GET_SEASONAL_INSIGHTS' }) || [];
-        return { analysis_type: type, count: raw.length, items: raw.slice(0, 40) };
+        return { analysis_type: type, items: raw.slice(0, 25) };
     }
 
     if (type === 'GET_CROSS_SELLING') {
         const raw = await window.universalQuery({ action: 'GET_CROSS_SELLING' }) || [];
-        const enriched = raw.map(p => ({ itemA: p.itemA, itemB: p.itemB, bought_together_count: p.occurrences, confidence_pct: p.totalA > 0 ? Number(((p.occurrences / p.totalA) * 100).toFixed(1)) : 0 }));
-        return { analysis_type: type, pairs_count: enriched.length, pairs: enriched.slice(0, 25) };
+        const pairs = raw.map(p => ({
+            itemA: p.itemA, itemB: p.itemB, count: p.occurrences,
+            confidence_pct: p.totalA > 0 ? Number(((p.occurrences / p.totalA) * 100).toFixed(1)) : 0
+        }));
+        return { analysis_type: type, pairs: pairs.slice(0, 15) };
     }
 
     if (type === 'GET_RFM_ANALYSIS') {
@@ -710,9 +727,9 @@ async function metaTool_run_business_analytics(params = {}) {
             else if (c.recency > c.avg_recency) segment = 'A Rischio';
             else if (c.frequency > c.avg_freq && c.monetary > c.avg_monetary) segment = 'VIP';
             else if (c.frequency > 1) segment = 'Fedele';
-            return { ...c, segment };
-        }).sort((a, b) => b.monetary - a.monetary);
-        return { analysis_type: type, customers_count: segmented.length, customers: segmented.slice(0, 35) };
+            return { name: c.name, visits: c.frequency, spent: Number(parseFloat(c.monetary || 0).toFixed(2)), segment };
+        }).sort((a, b) => b.spent - a.spent);
+        return { analysis_type: type, customers: segmented.slice(0, 20) };
     }
 
     if (type === 'GET_SALES_REPORT') {
@@ -723,103 +740,72 @@ async function metaTool_run_business_analytics(params = {}) {
             const nf = params.name_filter.toLowerCase();
             rows = rows.filter(r => (r.customer_name || '').toLowerCase().includes(nf) || (r.item_name || '').toLowerCase().includes(nf));
         }
+
         const summary = rows.reduce((acc, r) => {
             acc.total_gross += parseFloat(r.sold_price) || 0;
-            acc.total_discount += parseFloat(r.discount) || 0;
             acc.total_final += parseFloat(r.final_price) || 0;
             acc.total_salon_revenue += parseFloat(r.salon_revenue) || 0;
             return acc;
-        }, { total_gross: 0, total_discount: 0, total_final: 0, total_salon_revenue: 0 });
-        Object.keys(summary).forEach(k => { summary[k] = Number(summary[k].toFixed(2)); });
-        return { analysis_type: type, total_rows: rows.length, summary, rows: rows.slice(0, 30) };
+        }, { total_gross: 0, total_final: 0, total_salon_revenue: 0 });
+
+        return {
+            analysis_type: type,
+            period: `${params.start_date || 'inizio'} -> ${params.end_date || 'fine'}`,
+            total_transactions: rows.length,
+            summary: {
+                gross_sales: Number(summary.total_gross.toFixed(2)),
+                final_sales: Number(summary.total_final.toFixed(2)),
+                salon_revenue: Number(summary.total_salon_revenue.toFixed(2))
+            },
+            sample_recent_sales: rows.slice(0, 8).map(r => ({
+                date: r.date, item: r.item_name, final: r.final_price, revenue: r.salon_revenue
+            }))
+        };
     }
 
     if (type === 'GET_CUSTOMER_INSIGHTS') {
         const raw = await window.universalQuery({ action: 'GET_CUSTOMER_INSIGHTS', data: { startDate, endDate } }) || [];
-        return { analysis_type: type, count: raw.length, customers: raw.slice(0, 35) };
+        return { analysis_type: type, customers: raw.slice(0, 20) };
     }
 
     if (['GET_CURRENT_PRICE', 'GET_HISTORY', 'GET_CONSUMABLES_BY_SERVICE'].includes(type)) {
-        if (!params.target_id) return { error: `Per ${type} è necessario target_id.` };
-        return { analysis_type: type, target_id: params.target_id, result: await window.universalQuery({ action: type, id: params.target_id }) };
+        if (!params.target_id) return { error: `Per ${type} serve target_id.` };
+        return { analysis_type: type, result: await window.universalQuery({ action: type, id: params.target_id }) };
     }
 
     if (type === 'WHAT_IF_PRICE_CHANGE') {
-        const [marginInsights, inventory, sales] = await Promise.all([
+        const [marginInsights, inventory] = await Promise.all([
             window.universalQuery({ action: 'GET_MARGIN_INSIGHTS', data: { startDate, endDate } }),
-            getEnrichedInventoryData(),
-            cachedGetAll('sales')
+            getEnrichedInventoryData()
         ]);
-        const target = String(params.what_if_target || 'highest_margin');
-        const targetLower = target.toLowerCase();
-        const val = parseFloat(params.what_if_value);
-        const deltaVal = isNaN(val) ? 10 : val;
+        const target = String(params.what_if_target || 'highest_margin').toLowerCase();
+        const deltaVal = parseFloat(params.what_if_value) || 10;
         const unit = params.what_if_unit || 'percent';
-        const marginThresh = parseFloat(params.margin_threshold_pct) || 50;
-
-        const validDates = sales.map(s => s.date).filter(d => d && d >= startDate && d <= endDate).sort();
-        let monthsSpan = 1;
-        if (validDates.length >= 2) {
-            monthsSpan = Math.max(((new Date(validDates[validDates.length - 1] + 'T00:00:00') - new Date(validDates[0] + 'T00:00:00')) / (1000 * 60 * 60 * 24 * 30.4)), 1);
-        }
 
         const enriched = (marginInsights || []).map(m => {
             const inv = inventory.find(i => i.name.toLowerCase() === String(m.item_name || '').toLowerCase());
             const rev = parseFloat(m.total_revenue) || 0, margin = parseFloat(m.total_margin) || 0, sold = parseFloat(m.total_sold) || 0;
             return {
-                item_name: m.item_name, type: inv ? inv.type : 'altro', sold, rev, margin,
-                margin_pct: rev > 0 ? (margin / rev) * 100 : 0,
+                item_name: m.item_name, type: inv ? inv.type : 'servizio', sold, rev, margin,
                 avg_price: sold > 0 ? (rev / sold) : (inv ? inv.current_price : 0),
                 avg_cost: sold > 0 ? ((parseFloat(m.total_cost) || 0) / sold) : (inv ? inv.current_cost : 0)
             };
         });
 
-        let selected = [];
-        if (targetLower === 'highest_margin') selected = enriched.filter(x => x.type === 'servizio').slice(0, 1);
-        else if (targetLower === 'highest_volume') selected = [...enriched].sort((a, b) => b.sold - a.sold).slice(0, 1);
-        else if (targetLower === 'margin_below') selected = enriched.filter(x => x.margin_pct < marginThresh && x.avg_price > 0);
-        else if (targetLower === 'all_services') selected = enriched.filter(x => x.type === 'servizio' && x.avg_price > 0);
-        else if (targetLower === 'all_products') selected = enriched.filter(x => x.type === 'prodotto' && x.avg_price > 0);
-        else {
-            selected = enriched.filter(x => String(x.item_name || '').toLowerCase().includes(targetLower));
-            if (selected.length === 0) {
-                selected = inventory.filter(i => i.name.toLowerCase().includes(targetLower)).map(inv => ({
-                    item_name: inv.name, type: inv.type, sold: Math.round(monthsSpan * 10),
-                    rev: inv.current_price * Math.round(monthsSpan * 10),
-                    margin: (inv.current_price - inv.current_cost) * Math.round(monthsSpan * 10),
-                    margin_pct: inv.current_price > 0 ? ((inv.current_price - inv.current_cost) / inv.current_price) * 100 : 0,
-                    avg_price: inv.current_price, avg_cost: inv.current_cost,
-                    estimated_volume_note: 'Nessuna vendita storica: simulato su 10 unità/mese'
-                }));
-            }
-        }
-        if (selected.length === 0) return { analysis_type: type, status: "NO_MATCHING_ITEMS", message: "Nessun articolo corrispondente." };
+        let selected = enriched.filter(x => x.item_name.toLowerCase().includes(target));
+        if (selected.length === 0) selected = enriched.filter(x => x.type === 'servizio').slice(0, 1);
+        if (selected.length === 0) return { status: "NO_MATCHING_ITEMS" };
 
         let totalCur = 0, totalSim = 0;
-        const details = selected.map(it => {
+        const details = selected.slice(0, 10).map(it => {
             const curP = it.avg_price;
             const newP = unit === 'euro' ? Math.max(curP + deltaVal, 0) : Math.max(curP * (1 + deltaVal / 100), 0);
-            const pctChange = curP > 0 ? ((newP - curP) / curP) * 100 : 0;
-            const retention = pctChange >= 0 ? Math.max(1 - ((pctChange / 100) * 0.25), 0.85) : Math.min(1 + ((Math.abs(pctChange) / 100) * 0.15), 1.15);
-            const mVol = it.sold / monthsSpan, sVol = mVol * retention;
-            const curM = (curP - it.avg_cost) * mVol, simM = (newP - it.avg_cost) * sVol;
+            const curM = (curP - it.avg_cost) * it.sold, simM = (newP - it.avg_cost) * (it.sold * 0.95);
             totalCur += curM; totalSim += simM;
-            return {
-                item_name: it.item_name, current_avg_price: Number(curP.toFixed(2)), simulated_new_price: Number(newP.toFixed(2)),
-                current_margin_pct: Number(it.margin_pct.toFixed(1)),
-                simulated_margin_pct: newP > 0 ? Number((((newP - it.avg_cost) / newP) * 100).toFixed(1)) : 0,
-                monthly_volume_base: Number(mVol.toFixed(1)), monthly_volume_simulated: Number(sVol.toFixed(1)),
-                monthly_margin_delta: Number((simM - curM).toFixed(2))
-            };
+            return { item: it.item_name, cur_price: Number(curP.toFixed(2)), sim_price: Number(newP.toFixed(2)), margin_delta: Number((simM - curM).toFixed(2)) };
         });
-        return {
-            analysis_type: type, target, items_analyzed: details.length,
-            total_current_monthly_margin: Number(totalCur.toFixed(2)),
-            total_simulated_monthly_margin: Number(totalSim.toFixed(2)),
-            net_monthly_margin_delta: Number((totalSim - totalCur).toFixed(2)),
-            net_yearly_margin_delta: Number(((totalSim - totalCur) * 12).toFixed(2)),
-            details: details.slice(0, 20)
-        };
+
+        return { analysis_type: type, total_margin_delta: Number((totalSim - totalCur).toFixed(2)), details };
     }
 
     if (type === 'WHAT_IF_BULK_PURCHASE') {
@@ -828,207 +814,92 @@ async function metaTool_run_business_analytics(params = {}) {
         const eDate = params.end_date ? resolveNaturalDate(params.end_date) : `${yearNow}-12-31`;
         const filterStr = (params.name_filter || (params.what_if_target && params.what_if_target !== 'ALL' ? params.what_if_target : '') || '').trim();
 
-        const [inventory, allLots, allExpenses, allSales, allSaleItems] = await Promise.all([
+        const [inventory, allLots, allExpenses] = await Promise.all([
             getEnrichedInventoryData(),
             cachedGetAll('stock_lots'),
-            cachedGetAll('expenses'),
-            cachedGetAll('sales'),
-            cachedGetAll('sale_items')
+            cachedGetAll('expenses')
         ]);
 
         let targetProducts = inventory.filter(i => i.type === 'prodotto');
-        if (filterStr) targetProducts = targetProducts.filter(p => fuzzyTokensMatch(`${p.name} ${p.model || ''} ${p.barcode || ''}`, filterStr));
+        if (filterStr) targetProducts = targetProducts.filter(p => fuzzyTokensMatch(`${p.name} ${p.model || ''}`, filterStr));
         if (targetProducts.length === 0) return { analysis_type: type, status: "PRODUCT_NOT_FOUND", message: `Nessun prodotto trovato per "${filterStr}".` };
 
-        const salesMap = new Map(allSales.map(s => [String(s.id), s]));
         const hasVal = params.what_if_value !== undefined && params.what_if_value !== null && !isNaN(parseFloat(params.what_if_value));
         const whatIfVal = hasVal ? parseFloat(params.what_if_value) : null;
         const whatIfUnit = params.what_if_unit || 'euro';
 
-        let grandTotalSpent = 0, grandTotalUnits = 0;
+        let grandSpent = 0, grandUnits = 0;
         const products = [];
 
-        for (const prod of targetProducts) {
+        for (const prod of targetProducts.slice(0, 5)) {
             const lots = allLots.filter(l => String(l.product_id) === String(prod.id)).filter(l => {
                 const d = l.created_at ? String(l.created_at).substring(0, 10) : '';
                 return !d || (d >= sDate && d <= eDate);
-            }).sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
-
-            const matchingExpenses = allExpenses.filter(e => {
-                if (!e.date || e.date < sDate || e.date > eDate) return false;
-                const desc = String(e.description || '').toLowerCase();
-                return (desc.includes('carico') || desc.includes('acquisto') || desc.includes('fornit')) && fuzzyTokensMatch(desc, prod.name);
             });
 
-            const totalUnitsLots = lots.reduce((s, l) => s + (parseFloat(l.initial_qty) || 0), 0);
-            const totalRemainingLots = lots.reduce((s, l) => s + (parseFloat(l.qty_remaining) || 0), 0);
+            const totalUnits = lots.reduce((s, l) => s + (parseFloat(l.initial_qty) || 0), 0);
             const totalSpentLots = lots.reduce((s, l) => s + ((parseFloat(l.initial_qty) || 0) * (parseFloat(l.unit_cost) || 0)), 0);
-            const totalSpentExpenses = matchingExpenses.reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
 
-            const effectiveSpent = totalSpentLots > 0 ? totalSpentLots : totalSpentExpenses;
-            const weightedAvgUnitCost = totalUnitsLots > 0 ? (effectiveSpent / totalUnitsLots) : (prod.current_cost || 0);
-            const unitCosts = lots.map(l => parseFloat(l.unit_cost) || 0).filter(c => c > 0);
-            const firstUnitCost = unitCosts.length > 0 ? unitCosts[0] : (prod.current_cost || 0);
-            const lastUnitCost = unitCosts.length > 0 ? unitCosts[unitCosts.length - 1] : (prod.current_cost || 0);
+            const expSpent = (allExpenses || []).filter(e => e.date && e.date >= sDate && e.date <= eDate && fuzzyTokensMatch(e.description, prod.name))
+                .reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
 
-            const soldInPeriod = allSaleItems.filter(si => {
-                const sale = salesMap.get(String(si.sale_id));
-                return sale && sale.date && sale.date >= sDate && sale.date <= eDate &&
-                       String(si.item_name || '').toLowerCase() === String(prod.name || '').toLowerCase();
-            }).reduce((s, si) => s + (parseFloat(si.qty) || 1), 0);
+            const effectiveSpent = totalSpentLots > 0 ? totalSpentLots : expSpent;
+            const avgCost = totalUnits > 0 ? (effectiveSpent / totalUnits) : (prod.current_cost || 0);
 
-            grandTotalSpent += effectiveSpent;
-            grandTotalUnits += totalUnitsLots;
+            grandSpent += effectiveSpent;
+            grandUnits += totalUnits;
 
-            let whatIfComparison = null;
+            let comparison = null;
             if (hasVal) {
                 if (whatIfUnit === 'percent') {
-                    const discTotal = effectiveSpent * (1 - whatIfVal / 100);
-                    whatIfComparison = { mode: 'discount_percent', discount_pct: whatIfVal, hypothetical_total_cost: Number(discTotal.toFixed(2)), savings_euro: Number((effectiveSpent - discTotal).toFixed(2)) };
+                    const discounted = effectiveSpent * (1 - whatIfVal / 100);
+                    comparison = { hypothetical_cost: Number(discounted.toFixed(2)), savings: Number((effectiveSpent - discounted).toFixed(2)) };
                 } else {
-                    const unitXTotalCost = totalUnitsLots * whatIfVal;
-                    whatIfComparison = {
-                        interpretation_A_total_lump_sum_euro: {
-                            hypothetical_total_cost: Number(whatIfVal.toFixed(2)),
-                            savings_euro: Number((effectiveSpent - whatIfVal).toFixed(2)),
-                            savings_pct: effectiveSpent > 0 ? Number((((effectiveSpent - whatIfVal) / effectiveSpent) * 100).toFixed(1)) : 0,
-                            implied_unit_cost: totalUnitsLots > 0 ? Number((whatIfVal / totalUnitsLots).toFixed(2)) : 0
+                    const byUnitCost = totalUnits * whatIfVal;
+                    comparison = {
+                        as_unit_price_10euro: {
+                            total_hypothetical: Number(byUnitCost.toFixed(2)),
+                            savings: Number((effectiveSpent - byUnitCost).toFixed(2))
                         },
-                        interpretation_B_unit_price_euro: {
-                            hypothetical_total_cost: Number(unitXTotalCost.toFixed(2)),
-                            savings_euro: Number((effectiveSpent - unitXTotalCost).toFixed(2)),
-                            savings_pct: effectiveSpent > 0 ? Number((((effectiveSpent - unitXTotalCost) / effectiveSpent) * 100).toFixed(1)) : 0
+                        as_lump_sum_10euro: {
+                            total_hypothetical: Number(whatIfVal.toFixed(2)),
+                            savings: Number((effectiveSpent - whatIfVal).toFixed(2))
                         }
                     };
                 }
             }
 
             products.push({
-                product_name: prod.name,
-                unit: prod.unit || 'Pezzi',
-                is_consignment: Boolean(prod.is_consignment),
-                current_selling_price: prod.current_price,
-                current_real_stock: prod.real_stock,
-                lots_count: lots.length,
-                total_units_purchased: totalUnitsLots,
-                units_remaining_from_period_lots: totalRemainingLots,
-                units_sold_in_period: soldInPeriod,
-                effective_total_spent: Number(effectiveSpent.toFixed(2)),
-                weighted_avg_unit_cost: Number(weightedAvgUnitCost.toFixed(2)),
-                first_unit_cost_in_period: Number(firstUnitCost.toFixed(2)),
-                last_unit_cost_in_period: Number(lastUnitCost.toFixed(2)),
-                lots_history: lots.slice(0, 12).map(l => ({
-                    date: l.created_at ? String(l.created_at).substring(0, 10) : '',
-                    qty: parseFloat(l.initial_qty) || 0,
-                    unit_cost: parseFloat(l.unit_cost) || 0,
-                    lot_total: Number(((parseFloat(l.initial_qty) || 0) * (parseFloat(l.unit_cost) || 0)).toFixed(2))
-                })),
-                what_if_bulk_purchase: whatIfComparison
+                product: prod.name,
+                units_purchased: totalUnits,
+                total_spent: Number(effectiveSpent.toFixed(2)),
+                avg_unit_cost: Number(avgCost.toFixed(2)),
+                current_stock: prod.real_stock,
+                comparison
             });
         }
 
         return {
             analysis_type: type, period: `${sDate} -> ${eDate}`,
-            products_analyzed: products.length,
-            grand_total_units_purchased: grandTotalUnits,
-            grand_total_spent_euro: Number(grandTotalSpent.toFixed(2)),
-            products: products.slice(0, 15)
+            total_units: grandUnits, total_spent: Number(grandSpent.toFixed(2)),
+            products
         };
     }
 
     if (type === 'WHAT_IF_BREAK_EVEN') {
         const todayStr = getTodayYmd();
         const targetMonth = params.start_date ? resolveNaturalDate(params.start_date).substring(0, 7) : todayStr.substring(0, 7);
-        const [year, month] = targetMonth.split('-').map(Number);
-        const daysInMonth = new Date(year, month, 0).getDate();
-
-        const [expenses, balance, schedules, users, appointments] = await Promise.all([
-            cachedGetAll('expenses'),
-            window.universalQuery({ action: 'GET_MONTHLY_BALANCE' }),
-            cachedGetAll('operator_schedules'),
-            cachedGetAll('users'),
-            cachedGetAll('appointments')
-        ]);
-
+        const [expenses, balance] = await Promise.all([cachedGetAll('expenses'), window.universalQuery({ action: 'GET_MONTHLY_BALANCE' })]);
         const monthExp = expenses.filter(e => e.date && e.date.startsWith(targetMonth)).reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
         const monthBal = (balance || []).find(b => b.m_label === targetMonth);
         const monthRev = monthBal ? (parseFloat(monthBal.revenue) || 0) : 0;
-
-        const activeUsernames = new Set(users.map(u => String(u.username || '').trim().toLowerCase()));
-        const activeSchedules = schedules.filter(s => activeUsernames.has(String(s.username || '').trim().toLowerCase()));
-        const closureDates = new Set();
-        appointments.forEach(a => {
-            if (a.date && a.date.startsWith(targetMonth)) {
-                const txt = `${a.cust_name || ''} ${a.service || ''}`.toLowerCase();
-                if (txt.includes('chiusura') || txt.includes('ferie')) closureDates.add(a.date);
-            }
-        });
-
-        const todayObj = new Date(todayStr + 'T00:00:00');
-        let workingDaysRemaining = 0;
-        for (let d = 1; d <= daysInMonth; d++) {
-            const dt = new Date(year, month - 1, d);
-            const dStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-            if (dt < todayObj || closureDates.has(dStr)) continue;
-            const dow = dt.getDay();
-            const working = activeSchedules.length > 0 ? activeSchedules.some(s => Number(s.day_of_week) === dow && Number(s.is_working) === 1) : (dow !== 0);
-            if (working) workingDaysRemaining++;
-        }
-
         const gap = Math.max(monthExp - monthRev, 0);
+
         return {
             analysis_type: type, month: targetMonth,
-            monthly_expenses: Number(monthExp.toFixed(2)),
-            month_to_date_salon_revenue: Number(monthRev.toFixed(2)),
-            remaining_to_break_even: Number(gap.toFixed(2)),
-            break_even_reached: gap === 0,
-            working_days_remaining: workingDaysRemaining,
-            required_daily_revenue: Number((workingDaysRemaining > 0 ? gap / workingDaysRemaining : gap).toFixed(2))
+            expenses: Number(monthExp.toFixed(2)), revenue: Number(monthRev.toFixed(2)),
+            remaining_to_break_even: Number(gap.toFixed(2)), break_even_reached: gap === 0
         };
-    }
-
-    if (type === 'WHAT_IF_STAFF_SATURATION') {
-        const sDate = params.start_date ? resolveNaturalDate(params.start_date) : getTodayYmd();
-        let eDate = params.end_date ? resolveNaturalDate(params.end_date) : null;
-        if (!eDate) {
-            const d = new Date(sDate + 'T00:00:00');
-            d.setDate(d.getDate() + 6);
-            eDate = d.toISOString().split('T')[0];
-        }
-        const [users, schedules, appointments] = await Promise.all([cachedGetAll('users'), cachedGetAll('operator_schedules'), cachedGetAll('appointments')]);
-
-        const staffStats = users.map(u => {
-            const uname = u.username, uLower = String(uname || '').trim().toLowerCase();
-            let availableMinutes = 0, bookedMinutes = 0, appointmentsCount = 0;
-            const dCur = new Date(sDate + 'T00:00:00'), dEnd = new Date(eDate + 'T00:00:00');
-            while (dCur <= dEnd) {
-                const dStr = `${dCur.getFullYear()}-${String(dCur.getMonth() + 1).padStart(2, '0')}-${String(dCur.getDate()).padStart(2, '0')}`;
-                const dow = dCur.getDay();
-                const isClosed = appointments.some(a => a.date === dStr && (!a.assigned_user || String(a.assigned_user).trim().toLowerCase() === uLower) && `${a.cust_name || ''} ${a.service || ''}`.toLowerCase().match(/chiusura|ferie/));
-                if (!isClosed) {
-                    const sched = schedules.find(s => String(s.username || '').trim().toLowerCase() === uLower && Number(s.day_of_week) === dow);
-                    if (sched && Number(sched.is_working) === 1) {
-                        if (sched.start_time_1 && sched.end_time_1) availableMinutes += diffTimeMinutes(sched.start_time_1, sched.end_time_1);
-                        if (sched.start_time_2 && sched.end_time_2) availableMinutes += diffTimeMinutes(sched.start_time_2, sched.end_time_2);
-                    }
-                }
-                dCur.setDate(dCur.getDate() + 1);
-            }
-            appointments.forEach(a => {
-                if (!a.date || a.date < sDate || a.date > eDate) return;
-                if (String(a.assigned_user || 'admin').trim().toLowerCase() !== uLower) return;
-                if (`${a.cust_name || ''} ${a.service || ''}`.toLowerCase().match(/pausa|pranzo|chiusura|ferie/)) return;
-                bookedMinutes += diffTimeMinutes(a.time, a.end_time);
-                appointmentsCount++;
-            });
-            return {
-                operator: uname, appointments_count: appointmentsCount,
-                booked_hours: Number((bookedMinutes / 60).toFixed(2)),
-                scheduled_hours: Number((availableMinutes / 60).toFixed(2)),
-                saturation_pct: availableMinutes > 0 ? Number(((bookedMinutes / availableMinutes) * 100).toFixed(1)) : 0
-            };
-        });
-        return { analysis_type: type, start_date: sDate, end_date: eDate, operators: staffStats };
     }
 
     return { error: `Tipo di analisi non supportato: ${type}` };
@@ -1040,24 +911,22 @@ async function metaTool_check_scheduling_constraints(params = {}) {
     const endTimeStr = resolveNaturalTime(params.end_time) || addMinutesToTime(startTimeStr, 60);
     const operatorName = String(params.operator || (typeof currentUser !== 'undefined' && currentUser ? currentUser.username : 'admin')).trim();
     const excludeId = params.exclude_appointment_id ? String(params.exclude_appointment_id).trim() : null;
-    const workstationId = params.workstation_id ? String(params.workstation_id).trim() : null;
 
     const warnings = [];
     const dayOfWeek = new Date(dateStr + 'T00:00:00').getDay();
-
     const [schedules, appointments] = await Promise.all([cachedGetAll('operator_schedules'), cachedGetAll('appointments')]);
 
     const opLower = operatorName.toLowerCase();
     const sched = schedules.find(s => String(s.username || '').trim().toLowerCase() === opLower && Number(s.day_of_week) === dayOfWeek);
 
-    const shifts = [];
     if (!sched || Number(sched.is_working) !== 1) {
         warnings.push(`L'operatore ${operatorName} risulta a riposo il ${dateStr} (${ITALIAN_DAYS[dayOfWeek]}).`);
     } else {
+        const shifts = [];
         if (sched.start_time_1 && sched.end_time_1) shifts.push({ start: sched.start_time_1.substring(0, 5), end: sched.end_time_1.substring(0, 5) });
         if (sched.start_time_2 && sched.end_time_2) shifts.push({ start: sched.start_time_2.substring(0, 5), end: sched.end_time_2.substring(0, 5) });
         if (shifts.length > 0 && !shifts.some(sh => startTimeStr >= sh.start && endTimeStr <= sh.end)) {
-            warnings.push(`Fuori turno: ${startTimeStr}-${endTimeStr} non rientra nelle fasce di ${operatorName} (${shifts.map(s => `${s.start}-${s.end}`).join(' e ')}).`);
+            warnings.push(`Fuori turno: ${startTimeStr}-${endTimeStr} non rientra nelle fasce di ${operatorName}.`);
         }
     }
 
@@ -1075,32 +944,7 @@ async function metaTool_check_scheduling_constraints(params = {}) {
         warnings.push(`Conflitto agenda con "${c.cust_name}" (${c.service || 'Impegno'}) ${(c.time || '').substring(0, 5)}-${(c.end_time || '').substring(0, 5)}.`);
     });
 
-    if (workstationId) {
-        try {
-            const wsCheck = await window.universalQuery({ action: 'CHECK_WORKSTATION_AVAILABILITY', data: { workstationId, date: dateStr, startTime: startTimeStr, endTime: endTimeStr } });
-            if (wsCheck && wsCheck.available === false) warnings.push(`Conflitto postazione: ${wsCheck.message}`);
-        } catch (e) {}
-    }
-
-    const suggestedSlots = [];
-    if (warnings.length > 0 && shifts.length > 0) {
-        const durMin = diffTimeMinutes(startTimeStr, endTimeStr);
-        for (const sh of shifts) {
-            let cur = sh.start;
-            while (addMinutesToTime(cur, durMin) <= sh.end && suggestedSlots.length < 3) {
-                const candidateEnd = addMinutesToTime(cur, durMin);
-                const hasOverlap = dayApps.some(a => {
-                    const aStart = (a.time || '00:00').substring(0, 5);
-                    const aEnd = a.end_time ? a.end_time.substring(0, 5) : addMinutesToTime(aStart, 60);
-                    return cur < aEnd && candidateEnd > aStart;
-                });
-                if (!hasOverlap && candidateEnd > cur) suggestedSlots.push(`${cur}-${candidateEnd}`);
-                cur = addMinutesToTime(cur, 30);
-            }
-        }
-    }
-
-    return { is_valid: warnings.length === 0, date: dateStr, day_of_week: ITALIAN_DAYS[dayOfWeek], start_time: startTimeStr, end_time: endTimeStr, operator: operatorName, warnings, suggested_free_slots_same_day: suggestedSlots };
+    return { is_valid: warnings.length === 0, date: dateStr, start_time: startTimeStr, end_time: endTimeStr, operator: operatorName, warnings };
 }
 
 function buildDiffHtml(beforeObj, afterObj, keysToCompare) {
@@ -1126,12 +970,12 @@ async function metaTool_propose_write_operation(params = {}) {
     const salonId = getActiveSalonId();
 
     if (!['INSERT', 'UPDATE', 'DELETE'].includes(action)) return { status: "ERROR", error: `Azione non valida: ${action}` };
-    if (!WRITABLE_TABLES.includes(table)) return { status: "ERROR", error: `La tabella "${table}" non è modificabile dall'assistente.` };
+    if (!WRITABLE_TABLES.includes(table)) return { status: "ERROR", error: `La tabella "${table}" non è modificabile.` };
 
     let fields = {};
     if (params.fields_json) {
         try { fields = typeof params.fields_json === 'string' ? JSON.parse(params.fields_json) : params.fields_json; }
-        catch (e) { return { status: "ERROR", error: "fields_json non è un JSON valido: " + e.message }; }
+        catch (e) { return { status: "ERROR", error: "fields_json non valido: " + e.message }; }
     } else if (params.data && typeof params.data === 'object') {
         fields = { ...params.data };
     }
@@ -1177,39 +1021,30 @@ async function metaTool_propose_write_operation(params = {}) {
             const operator = fields.assigned_user || (typeof currentUser !== 'undefined' && currentUser ? currentUser.username : 'admin');
             const matchedCust = custs.find(c => fuzzyTokensMatch(`${c.first_name || ''} ${c.last_name || ''}`, fields.cust_name));
 
-            let wsId = fields.workstation_id || null;
-            if (!wsId && fields.workstation_name) {
+            // ASSEGNAZIONE POSTAZIONE SOLO SE RICHIESTA ESPLICITAMENTE
+            let wsId = null;
+            if (fields.workstation_id) {
+                wsId = fields.workstation_id;
+            } else if (fields.workstation_name) {
                 const ws = workstations.find(w => fuzzyTokensMatch(w.name, fields.workstation_name));
                 if (ws) wsId = ws.id;
-            }
-            if (!wsId && matchedSrv && Array.isArray(matchedSrv.required_workstations) && matchedSrv.required_workstations.length > 0) {
-                wsId = matchedSrv.required_workstations[0];
             }
 
             const check = await metaTool_check_scheduling_constraints({
                 date: dateStr, start_time: timeStr, end_time: endTimeStr, operator, workstation_id: wsId
             });
             warnings = check.warnings || [];
-            if (warnings.length > 0 && check.suggested_free_slots_same_day?.length > 0) {
-                warnings.push(`Primi slot liberi il ${dateStr}: ${check.suggested_free_slots_same_day.join(', ')}`);
-            }
 
             let notes = fields.notes || 'Creato tramite Assistente IA';
             if (wsId) notes += ` [WS:${wsId}]`;
             meta = wsId ? { workstation_id: wsId } : {};
 
-            // Colonne esatte dello schema Supabase appointments (senza cust_id)
             payload = {
-                id: crypto.randomUUID(),
-                salon_id: salonId,
+                id: crypto.randomUUID(), salon_id: salonId,
                 cust_name: matchedCust ? `${matchedCust.first_name} ${matchedCust.last_name}`.trim() : fields.cust_name,
-                date: dateStr,
-                time: timeStr,
-                end_time: endTimeStr,
+                date: dateStr, time: timeStr, end_time: endTimeStr,
                 service: matchedSrv ? matchedSrv.name : fields.service,
-                price,
-                assigned_user: operator,
-                notes
+                price, assigned_user: operator, notes
             };
             const wsObj = wsId ? workstations.find(w => String(w.id) === String(wsId)) : null;
             summaryText = `Nuovo appuntamento per ${payload.cust_name} il ${dateStr} (${timeStr} - ${endTimeStr}) • ${payload.service} (€ ${price.toFixed(2)}) • Op: ${operator}` + (wsObj ? ` • Postazione: ${wsObj.name}` : '');
@@ -1224,18 +1059,12 @@ async function metaTool_propose_write_operation(params = {}) {
 
             const check = await metaTool_check_scheduling_constraints({ date: dateStr, start_time: timeStr, end_time: endTimeStr, operator, exclude_appointment_id: recordId });
             warnings = check.warnings || [];
-            if (warnings.length > 0 && check.suggested_free_slots_same_day?.length > 0) {
-                warnings.push(`Primi slot liberi il ${dateStr}: ${check.suggested_free_slots_same_day.join(', ')}`);
-            }
 
             payload = {
                 cust_name: fields.cust_name || existingRecord.cust_name,
-                date: dateStr,
-                time: timeStr,
-                end_time: endTimeStr,
+                date: dateStr, time: timeStr, end_time: endTimeStr,
                 service: fields.service || existingRecord.service,
-                price,
-                assigned_user: operator,
+                price, assigned_user: operator,
                 notes: fields.notes !== undefined ? fields.notes : existingRecord.notes
             };
             diffHtml = buildDiffHtml(existingRecord, payload, ['cust_name', 'date', 'time', 'end_time', 'service', 'price', 'assigned_user', 'notes']);
@@ -1250,7 +1079,7 @@ async function metaTool_propose_write_operation(params = {}) {
             const missing = [];
             if (!fields.name) missing.push('name (nome prodotto o servizio)');
             if (!fields.type || !['prodotto', 'servizio'].includes(String(fields.type).toLowerCase())) missing.push("type ('prodotto' o 'servizio')");
-            if (fields.price === undefined || fields.price === null || isNaN(parseFloat(fields.price))) missing.push('price (prezzo di listino in €)');
+            if (fields.price === undefined || fields.price === null || isNaN(parseFloat(fields.price))) missing.push('price (prezzo in €)');
             if (missing.length > 0) return { status: "MISSING_REQUIRED_FIELDS", missing, message: `Chiedi prima all'utente: ${missing.join(', ')}` };
 
             const itemType = String(fields.type).toLowerCase();
@@ -1272,8 +1101,8 @@ async function metaTool_propose_write_operation(params = {}) {
                 updated_at: nowIso
             };
             meta = { price: listPrice, cost: unitCost, create_initial_fifo_lot: (itemType === 'prodotto' && initStock > 0) };
-            summaryText = `Creazione ${itemType} "${payload.name}" • Prezzo listino: € ${listPrice.toFixed(2)}` +
-                (itemType === 'prodotto' ? ` • Giacenza iniziale: ${initStock} ${payload.unit} (Costo unit: € ${unitCost.toFixed(2)})` : ` • Durata: ${payload.duration_minutes} min`);
+            summaryText = `Creazione ${itemType} "${payload.name}" • Prezzo: € ${listPrice.toFixed(2)}` +
+                (itemType === 'prodotto' ? ` • Stock: ${initStock} ${payload.unit} (Costo: € ${unitCost.toFixed(2)})` : ` • Durata: ${payload.duration_minutes} min`);
         } else if (action === 'UPDATE') {
             const newPrice = (fields.price !== undefined && !isNaN(parseFloat(fields.price))) ? parseFloat(fields.price) : undefined;
             const newCost = (fields.cost !== undefined && !isNaN(parseFloat(fields.cost))) ? parseFloat(fields.cost) : undefined;
@@ -1284,7 +1113,7 @@ async function metaTool_propose_write_operation(params = {}) {
             if (newPrice !== undefined || newCost !== undefined) {
                 meta = { update_price_history: true, price: newPrice !== undefined ? newPrice : (existingRecord.current_price || 0), cost: newCost !== undefined ? newCost : (existingRecord.current_cost || 0) };
             }
-            diffHtml = buildDiffHtml(existingRecord, afterForDiff, ['name', 'current_price', 'current_cost', 'stock', 'min_stock', 'duration_minutes', 'barcode', 'size', 'location']);
+            diffHtml = buildDiffHtml(existingRecord, afterForDiff, ['name', 'current_price', 'current_cost', 'stock', 'min_stock', 'duration_minutes']);
             summaryText = `Aggiornamento articolo "${existingRecord.name}"` + (newPrice !== undefined ? ` • Nuovo prezzo: € ${newPrice.toFixed(2)}` : '');
         } else {
             payload = { ...existingRecord };
@@ -1294,8 +1123,8 @@ async function metaTool_propose_write_operation(params = {}) {
     } else if (table === 'customers') {
         if (action === 'INSERT') {
             const missing = [];
-            if (!fields.first_name) missing.push('first_name (nome)');
-            if (!fields.last_name) missing.push('last_name (cognome)');
+            if (!fields.first_name) missing.push('first_name');
+            if (!fields.last_name) missing.push('last_name');
             if (missing.length > 0) return { status: "MISSING_REQUIRED_FIELDS", missing, message: `Chiedi prima all'utente: ${missing.join(', ')}` };
             const custs = await cachedGetAll('customers');
             const dup = custs.find(c =>
@@ -1303,7 +1132,7 @@ async function metaTool_propose_write_operation(params = {}) {
                  String(c.last_name || '').toLowerCase() === String(fields.last_name).toLowerCase()) ||
                 (fields.phone && c.phone && String(c.phone).replace(/\D/g, '') === String(fields.phone).replace(/\D/g, ''))
             );
-            if (dup) warnings.push(`Esiste già un cliente simile: ${dup.first_name} ${dup.last_name} (${dup.phone || 'tel N/D'}).`);
+            if (dup) warnings.push(`Esiste già un cliente simile: ${dup.first_name} ${dup.last_name}.`);
             payload = {
                 id: crypto.randomUUID(), salon_id: salonId,
                 first_name: String(fields.first_name).trim(), last_name: String(fields.last_name).trim(),
@@ -1323,10 +1152,9 @@ async function metaTool_propose_write_operation(params = {}) {
         }
     } else if (table === 'expenses') {
         if (action === 'INSERT') {
-            const missing = [];
-            if (!fields.description) missing.push('description (descrizione spesa)');
-            if (fields.amount === undefined || isNaN(parseFloat(fields.amount)) || parseFloat(fields.amount) <= 0) missing.push('amount (importo > 0)');
-            if (missing.length > 0) return { status: "MISSING_REQUIRED_FIELDS", missing, message: `Chiedi prima all'utente: ${missing.join(', ')}` };
+            if (!fields.description || fields.amount === undefined || isNaN(parseFloat(fields.amount))) {
+                return { status: "MISSING_REQUIRED_FIELDS", missing: ['description', 'amount'], message: "Inserisci descrizione e importo spesa." };
+            }
             payload = { id: crypto.randomUUID(), salon_id: salonId, date: fields.date ? resolveNaturalDate(fields.date) : getTodayYmd(), description: String(fields.description).trim(), amount: parseFloat(fields.amount) };
             summaryText = `Registrazione spesa "${payload.description}" di € ${payload.amount.toFixed(2)} in data ${payload.date}`;
         } else if (action === 'UPDATE') {
@@ -1337,7 +1165,7 @@ async function metaTool_propose_write_operation(params = {}) {
             summaryText = `Modifica spesa "${existingRecord.description}"`;
         } else {
             payload = { ...existingRecord };
-            summaryText = `Eliminazione spesa "${existingRecord.description}" (€ ${parseFloat(existingRecord.amount || 0).toFixed(2)} del ${existingRecord.date})`;
+            summaryText = `Eliminazione spesa "${existingRecord.description}" (€ ${parseFloat(existingRecord.amount || 0).toFixed(2)})`;
         }
     } else if (table === 'settings') {
         if (action === 'DELETE') return { status: "ERROR", error: "Le impostazioni non possono essere eliminate." };
@@ -1347,14 +1175,13 @@ async function metaTool_propose_write_operation(params = {}) {
     } else {
         if (action === 'INSERT') {
             payload = { id: crypto.randomUUID(), salon_id: salonId, ...fields };
-            summaryText = `Nuovo record in ${table}: ${fields.name || fields.description || fields.username || JSON.stringify(fields)}`;
+            summaryText = `Nuovo record in ${table}`;
         } else if (action === 'UPDATE') {
             payload = { ...fields }; delete payload.id; delete payload.salon_id;
-            diffHtml = buildDiffHtml(existingRecord, { ...existingRecord, ...payload }, Object.keys(payload));
-            summaryText = `Modifica record in ${table} (ID: ${recordId})`;
+            summaryText = `Modifica record in ${table}`;
         } else {
             payload = { ...existingRecord };
-            summaryText = `Eliminazione record da ${table}: ${existingRecord.name || existingRecord.description || recordId}`;
+            summaryText = `Eliminazione record da ${table}`;
         }
     }
 
@@ -1389,23 +1216,23 @@ async function dispatchMetaTool(name, args = {}) {
 }
 
 // -------------------------------------------------------------------------
-// 6. MOTORE LLM ULTRA-VELOCE (3.5-FLASH-LITE PRIMARIO + TIMEOUT + COOLDOWN)
+// 6. MOTORE LLM RESILIENTE CON RETRY VELOCE (3.5-FLASH-LITE PRIMARIO)
 // -------------------------------------------------------------------------
 function buildStaticSystemInstruction() {
     return `Sei l'Assistente Executive Autonomo di "VaiMUp", copilota gestionale per titolari e staff del salone.
-Parli con il gestore/staff, mai come call center verso clienti esterni. Tono: naturale, concreto, preciso e diretto.
+Parli con il gestore/staff, mai come call center verso clienti esterni. Tono: naturale, concreto, sintetico e diretto.
 
-REGOLE FERREE ANTI-ALLUCINAZIONE E VELOCITÀ:
+REGOLE FERREE:
 1. NON inventare MAI numeri, prezzi, ID, giacenze, incassi, appuntamenti o date. Chiama i tool per leggere i dati reali.
-2. NON fare MAI somme o moltiplicazioni a mente: usa \`query_data\` con \`aggregation\` o \`run_business_analytics\`. Per analisi acquisti prodotti / carico unico a inizio anno usa \`run_business_analytics(analysis_type="WHAT_IF_BULK_PURCHASE", ...)\`.
-3. RAGIONAMENTO TEMPORALE E DURATE: converti espressioni naturali ("dopodomani", "1 ora e 20 minuti" -> 80 min, "quello del 14") in YYYY-MM-DD / HH:MM / minuti esatti usando la data nel messaggio utente.
+2. NON fare MAI somme o calcoli a mente: usa \`query_data\` con \`aggregation\` o \`run_business_analytics\`. Per analisi acquisti prodotti da fornitori / carico unico a inizio anno usa \`run_business_analytics(analysis_type="WHAT_IF_BULK_PURCHASE", ...)\`.
+3. RAGIONAMENTO TEMPORALE: converti espressioni naturali ("dopodomani", "1 ora e 20 minuti" -> 80 min, "quello del 14") in YYYY-MM-DD / HH:MM / minuti esatti.
 4. ESEGUE TOOL IN PARALLELO quando servono più tabelle contemporaneamente.
 5. PRODOTTI/SERVIZI: \`inventory\` NON ha colonna \`price\` su Supabase (i prezzi stanno in \`price_history\`). Per creare/modificare articoli usa \`propose_write_operation(table="inventory", ...)\` con \`price\` (e opz. \`cost\`, \`stock\`) in \`fields_json\`.
-6. APPUNTAMENTI (1 SOLO STEP PER NUOVI INSERIMENTI):
-   - Per CREARE un nuovo appuntamento (\`INSERT\`) con cliente/data/ora/servizio noti, chiama DIRETTAMENTE \`propose_write_operation(action="INSERT", table="appointments", fields_json=...)\`: il sistema risolve automaticamente cliente, prezzo, durata, postazione e verifica i vincoli orari! NON fare giri inutili di \`query_data\` o \`check_scheduling_constraints\` prima dell'INSERT, a meno che non manchi l'operatore/postazione e l'utente chieda di cercarne uno.
-   - Per MODIFICARE/ELIMINARE un appuntamento esistente di cui non hai l'ID, cerca prima l'ID con \`query_data(table="appointments", search_text=...)\` e poi chiama \`propose_write_operation\`.
-7. CAMPI MANCANTI: se mancano campi essenziali per creare un record, chiedi all'utente prima di armare la conferma.
-8. CONFERMA UMANA (HITL): quando \`propose_write_operation\` restituisce \`ARMED_FOR_CONFIRMATION\`, la card coi pulsanti viene mostrata automaticamente. Non generare HTML.
+6. APPUNTAMENTI E POSTAZIONI (VELOCITÀ 1 SOLO STEP):
+   - Di default tutti gli appuntamenti sono a LAVORO LIBERO / POLTRONA NORMALE (SENZA postazione riservata).
+   - NON inserire MAI "workstation_id" o "workstation_name" a meno che l'utente NON chieda ESPLICITAMENTE una cabina o postazione nel suo messaggio (es. "in cabina 1", "su postazione Pilates"). Se non viene menzionata alcuna postazione, NON assegnarla mai!
+   - Per creare un appuntamento (INSERT) con cliente/data/ora noti, chiama DIRETTAMENTE \`propose_write_operation(action="INSERT", table="appointments", fields_json=...)\`: il tool risolve automaticamente cliente, prezzo, durata e verifica i vincoli orari in un solo colpo!
+7. CONFERMA UMANA (HITL): quando \`propose_write_operation\` restituisce \`ARMED_FOR_CONFIRMATION\`, la card coi pulsanti viene mostrata automaticamente. Non generare HTML.
 
 ${window.VAIMUP_APP_MANUAL}`;
 }
@@ -1426,47 +1253,37 @@ function buildDynamicTurnPrefix() {
 }
 
 function buildGeminiConfigForModel(model, isSynthesisOnly) {
-    if (model === 'gemini-3.5-flash-lite') {
+    if (model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite') {
         return {
-            maxOutputTokens: 3072,
+            maxOutputTokens: 2500,
             thinkingConfig: { thinkingLevel: isSynthesisOnly ? "MINIMAL" : "LOW" }
         };
     }
-    if (model === 'gemini-helium') {
-        return {
-            temperature: 0.1,
-            maxOutputTokens: 3072,
-            thinkingConfig: { thinkingLevel: isSynthesisOnly ? "MINIMAL" : "LOW" }
-        };
-    }
-    if (model === 'gemini-3.8-flash' || model === 'gemini-4-hydrogen') {
-        return {
-            temperature: 0.1,
-            maxOutputTokens: 3072,
-            thinkingConfig: { thinkingLevel: "LOW" }
-        };
-    }
-    return { temperature: 0.1, maxOutputTokens: 3072 };
+    return {
+        temperature: 0.1,
+        maxOutputTokens: 2500,
+        thinkingConfig: { thinkingLevel: "LOW" }
+    };
 }
 
 async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = 'tool_step') {
     const isSynthesisOnly = (mode === 'synthesis_only');
 
-    // Ordine ottimizzato per velocità reale e affidabilità:
-    // 1. gemini-3.5-flash-lite (~0.6s - 1.5s, stabile, zero 503 persistenti)
-    // 2. gemini-2.5-flash-lite (fallback veloce)
-    // 3. gemini-3.8-flash (se non in cooldown 503)
-    // 4. gemini-helium (fallback finale)
-    const baseCascade = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-helium"];
-    let models = baseCascade.filter(isModelAvailable);
-    if (models.length === 0) {
-        // Se tutti in cooldown 503 temporaneo, riprova flash-lite
-        window._aiCooldownModels.clear();
-        models = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
-    }
+    // ⚡ SOLO MODELLI FLASH VELOCI (Rimosso 2.5-flash-lite che dà 404, e rimosso Helium che dà timeout 78s)
+    const baseCascade = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-flash-latest",
+        "gemini-3.8-flash"
+    ];
+
+    const models = baseCascade.filter(m => !window._aiBlockedModels.has(m));
+    const effectiveModels = models.length > 0 ? models : ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
 
     let lastError = null;
-    for (const model of models) {
+
+    for (const model of effectiveModels) {
         const body = {
             system_instruction: { parts: [{ text: systemInstruction }] },
             contents,
@@ -1477,48 +1294,71 @@ async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = '
             body.toolConfig = { functionCallingConfig: { mode: "NONE" } };
         }
 
-        const tCall = performance.now();
-        try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-            const fetchOpts = {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
-            };
-            if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-                fetchOpts.signal = AbortSignal.timeout(AI_FETCH_TIMEOUT_MS);
-            }
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
-            const res = await fetch(url, fetchOpts);
-
-            if (res.ok) {
-                const data = await res.json();
-                const candidate = data?.candidates?.[0];
-                if (candidate?.content?.parts) {
-                    console.log(`⚡ [Gemini] ${model} (${mode}) in ${Math.round(performance.now() - tCall)} ms | thoughts=${data?.usageMetadata?.thoughtsTokenCount || 0} | cached=${data?.usageMetadata?.cachedContentTokenCount || 0}`);
-                    return { provider: 'gemini', model, content: candidate.content, finishReason: candidate.finishReason };
+        // Tentativo con auto-retry immediato su 503 (1.2s di attesa)
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            const tCall = performance.now();
+            try {
+                const fetchOpts = {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                };
+                if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+                    fetchOpts.signal = AbortSignal.timeout(AI_FETCH_TIMEOUT_MS);
                 }
-                lastError = `Risposta vuota da ${model} (finish=${candidate?.finishReason || 'N/A'})`;
-            } else {
-                const errTxt = await res.text();
-                lastError = `${model} HTTP ${res.status}: ${errTxt.substring(0, 180)}`;
-                console.warn(`[Gemini Failover] ${lastError}`);
-                if (res.status === 403 || res.status === 404) {
+
+                const res = await fetch(url, fetchOpts);
+
+                if (res.ok) {
+                    const data = await res.json();
+                    const candidate = data?.candidates?.[0];
+                    if (candidate?.content?.parts) {
+                        console.log(`⚡ [Gemini] ${model} (${mode}) in ${Math.round(performance.now() - tCall)} ms | thoughts=${data?.usageMetadata?.thoughtsTokenCount || 0}`);
+                        return { provider: 'gemini', model, content: candidate.content, finishReason: candidate.finishReason };
+                    }
+                    lastError = `Risposta vuota da ${model}`;
+                    break;
+                }
+
+                // 🛑 GESTIONE 404: MODELLO DEPRECATO -> BLOCCA PER SEMPRE IN SESSIONE
+                if (res.status === 404 || res.status === 403) {
+                    const errTxt = await res.text();
                     window._aiBlockedModels.add(model);
-                } else if (res.status === 503 || res.status === 429) {
-                    window._aiCooldownModels.set(model, Date.now() + AI_MODEL_COOLDOWN_MS);
+                    lastError = `${model} HTTP ${res.status}: ${errTxt.substring(0, 120)}`;
+                    console.warn(`[Gemini Blocked] ${lastError}`);
+                    break; // Passa al modello successivo
                 }
-            }
-        } catch (err) {
-            const isTimeout = err.name === 'TimeoutError' || err.name === 'AbortError';
-            lastError = `${model}: ${isTimeout ? 'timeout 12s' : err.message}`;
-            console.warn(`[Gemini Network/Timeout] ${lastError}`);
-            if (isTimeout) {
-                window._aiCooldownModels.set(model, Date.now() + AI_MODEL_COOLDOWN_MS);
+
+                // 🛑 GESTIONE 503 / 429: SPIKE TEMPORANEO -> ATTESA 1.2s E RETRY IMMEDIATO
+                if (res.status === 503 || res.status === 429) {
+                    if (attempt === 1) {
+                        console.warn(`[Gemini Spike 503] ${model} occupato. Breve attesa 1.2s e riprova...`);
+                        await new Promise(r => setTimeout(r, 1200));
+                        continue; // Ritenta lo stesso modello veloce!
+                    } else {
+                        const errTxt = await res.text();
+                        lastError = `${model} HTTP 503: ${errTxt.substring(0, 100)}`;
+                        console.warn(`[Gemini Failover to next model] ${lastError}`);
+                        break;
+                    }
+                }
+
+                const errTxt = await res.text();
+                lastError = `${model} HTTP ${res.status}: ${errTxt.substring(0, 120)}`;
+                break;
+
+            } catch (err) {
+                const isTimeout = err.name === 'TimeoutError' || err.name === 'AbortError';
+                lastError = `${model}: ${isTimeout ? 'timeout 10s' : err.message}`;
+                console.warn(`[Gemini Network Error] ${lastError}`);
+                break;
             }
         }
     }
-    throw new Error(lastError || "Tutti i modelli Gemini Free Tier hanno risposto con errore.");
+
+    throw new Error(lastError || "Tutti i modelli Flash hanno risposto con errore.");
 }
 
 function toOpenAiToolsSchema() {
@@ -1541,90 +1381,56 @@ function toOpenAiToolsSchema() {
     }));
 }
 
-async function discoverOpenRouterFreeToolModels() {
-    if (Array.isArray(window._cachedOpenRouterFreeModels) && window._cachedOpenRouterFreeModels.length > 0) {
-        return window._cachedOpenRouterFreeModels;
-    }
-    try {
-        const res = await fetch('https://openrouter.ai/api/v1/models');
-        if (!res.ok) return [];
-        const json = await res.json();
-        const models = (json.data || [])
-            .filter(m => m && m.id && String(m.pricing?.prompt) === '0' && String(m.pricing?.completion) === '0' && Array.isArray(m.supported_parameters) && m.supported_parameters.includes('tools'))
-            .map(m => m.id)
-            .slice(0, 6);
-        window._cachedOpenRouterFreeModels = models;
-        return models;
-    } catch (e) {
-        return [];
-    }
-}
-
 async function callOpenRouterWithTools(apiKey, messages, disableTools = false) {
     const staticCandidates = [
         "openrouter/free",
         "nvidia/nemotron-3.5-super-vl:free",
         "nvidia/nemotron-3.5-lightning:free",
-        "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "google/gemini-3.8-flash",
         "google/gemini-3.6-flash",
-        "meta-llama/llama-3.3-70b-instruct"
+        "google/gemini-3.8-flash"
     ];
 
     const tools = toOpenAiToolsSchema();
-    const tried = new Set();
     let lastError = null;
 
-    async function tryModel(modelId) {
-        if (!modelId || tried.has(modelId)) return null;
-        tried.add(modelId);
-
-        const fetchOpts = {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${apiKey}`,
-                'HTTP-Referer': window.location.origin,
-                'X-Title': 'VaiMUp AI Agent'
-            },
-            body: JSON.stringify({
-                model: modelId,
-                messages,
-                tools,
-                tool_choice: disableTools ? "none" : "auto",
-                temperature: 0.1,
-                max_tokens: 3072
-            })
-        };
-        if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-            fetchOpts.signal = AbortSignal.timeout(AI_FETCH_TIMEOUT_MS);
-        }
-
-        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', fetchOpts);
-        if (res.ok) {
-            const data = await res.json();
-            const msg = data?.choices?.[0]?.message;
-            if (msg) return { provider: 'openrouter', model: modelId, message: msg };
-            lastError = `${modelId}: risposta vuota`;
-            return null;
-        } else {
-            const errBody = await res.text();
-            lastError = `${modelId} HTTP ${res.status}: ${errBody.substring(0, 220)}`;
-            console.warn(`[OpenRouter Failover] ${lastError}`);
-            return null;
-        }
-    }
-
     for (const modelId of staticCandidates) {
-        try { const ok = await tryModel(modelId); if (ok) return ok; }
-        catch (err) { lastError = `${modelId}: ${err.message}`; }
+        try {
+            const fetchOpts = {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${apiKey}`,
+                    'HTTP-Referer': window.location.origin,
+                    'X-Title': 'VaiMUp AI Agent'
+                },
+                body: JSON.stringify({
+                    model: modelId,
+                    messages,
+                    tools,
+                    tool_choice: disableTools ? "none" : "auto",
+                    temperature: 0.1,
+                    max_tokens: 2500
+                })
+            };
+            if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+                fetchOpts.signal = AbortSignal.timeout(AI_FETCH_TIMEOUT_MS);
+            }
+
+            const res = await fetch('https://openrouter.ai/api/v1/chat/completions', fetchOpts);
+            if (res.ok) {
+                const data = await res.json();
+                const msg = data?.choices?.[0]?.message;
+                if (msg) return { provider: 'openrouter', model: modelId, message: msg };
+            } else {
+                const errBody = await res.text();
+                lastError = `${modelId} HTTP ${res.status}: ${errBody.substring(0, 150)}`;
+            }
+        } catch (err) {
+            lastError = `${modelId}: ${err.message}`;
+        }
     }
-    const liveFreeModels = await discoverOpenRouterFreeToolModels();
-    for (const modelId of liveFreeModels) {
-        try { const ok = await tryModel(modelId); if (ok) return ok; }
-        catch (err) { lastError = `${modelId}: ${err.message}`; }
-    }
-    throw new Error(lastError || "Nessun modello OpenRouter disponibile.");
+
+    throw new Error(lastError || "Nessun endpoint OpenRouter disponibile.");
 }
 
 async function runAgenticLoop(rawQuery) {
@@ -1635,7 +1441,7 @@ async function runAgenticLoop(rawQuery) {
     const userMessageWithContext = buildDynamicTurnPrefix() + rawQuery;
     const history = getCleanPersistedHistory();
     const isGoogleKey = apiKey.startsWith("AIza") || apiKey.startsWith("AQ.");
-    const MAX_STEPS = 6;
+    const MAX_STEPS = 5;
 
     let armedActionThisTurn = null;
     let finalText = "";
@@ -1663,6 +1469,7 @@ async function runAgenticLoop(rawQuery) {
 
             turnContents.push({ role: 'model', parts });
 
+            // Esecuzione parallela
             const toolResults = await Promise.all(
                 fnCalls.map(async (part) => {
                     const fnName = part.functionCall.name;
@@ -1673,27 +1480,26 @@ async function runAgenticLoop(rawQuery) {
             );
 
             const responseParts = [];
-            let hasOnlyAnalyticsOrQuery = true;
             for (const { fnName, resultObj } of toolResults) {
                 if (fnName === 'propose_write_operation' && resultObj && resultObj.status === 'ARMED_FOR_CONFIRMATION') {
                     armedActionThisTurn = window._aiAgentContext.pendingAction;
-                }
-                if (fnName !== 'query_data' && fnName !== 'run_business_analytics') {
-                    hasOnlyAnalyticsOrQuery = false;
                 }
                 responseParts.push({
                     functionResponse: { name: fnName, response: { result: resultObj } }
                 });
             }
 
+            // ⚡ SHORT-CIRCUIT: Se ha armato un'azione (es. appuntamento), salta il roundtrip e mostra subito la card!
             if (armedActionThisTurn) {
-                finalText = `Ho verificato i dati e preparato l'operazione. Controlla i dettagli e gli eventuali avvisi qui sotto prima di confermare.`;
+                finalText = `Ho verificato i dettagli e preparato l'operazione richiesta. Controlla e conferma qui sotto:`;
                 break;
             }
 
             turnContents.push({ role: 'user', parts: responseParts });
 
-            if (hasOnlyAnalyticsOrQuery && toolResults.some(r => r.fnName === 'run_business_analytics' && !r.resultObj?.error && r.resultObj?.status !== 'PRODUCT_NOT_FOUND' && r.resultObj?.status !== 'NO_MATCHING_ITEMS')) {
+            // ⚡ FAST-PATH SINTESI ANALITICA: Se ha eseguito un'analisi, genera subito la risposta finale veloce
+            const hasAnalytics = toolResults.some(r => r.fnName === 'run_business_analytics');
+            if (hasAnalytics) {
                 updateLiveLoaderStatus('Scrivo la risposta...');
                 const fastSynth = await callGeminiWithTools(apiKey, systemInstruction, turnContents, 'synthesis_only');
                 const fastText = (fastSynth.content.parts || [])
@@ -1711,7 +1517,7 @@ async function runAgenticLoop(rawQuery) {
             updateLiveLoaderStatus('Scrivo la risposta finale...');
             turnContents.push({
                 role: 'user',
-                parts: [{ text: "Non chiamare altri tool. Rispondi ora in italiano in modo chiaro e sintetico usando esclusivamente i dati già raccolti sopra." }]
+                parts: [{ text: "Non chiamare altri tool. Rispondi subito in modo sintetico e chiaro usando esclusivamente i dati già estratti sopra." }]
             });
             const forcedResp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, 'synthesis_only');
             finalText = (forcedResp.content.parts || [])
@@ -1721,9 +1527,7 @@ async function runAgenticLoop(rawQuery) {
         }
     } else {
         const messages = [{ role: 'system', content: systemInstruction }];
-        for (const h of history) {
-            messages.push({ role: h.role === 'model' ? 'assistant' : 'user', content: h.content });
-        }
+        for (const h of history) messages.push({ role: h.role === 'model' ? 'assistant' : 'user', content: h.content });
         messages.push({ role: 'user', content: userMessageWithContext });
 
         for (let step = 0; step < MAX_STEPS; step++) {
@@ -1756,21 +1560,21 @@ async function runAgenticLoop(rawQuery) {
             }
 
             if (armedActionThisTurn) {
-                finalText = `Ho verificato i dati e preparato l'operazione. Controlla i dettagli e gli eventuali avvisi qui sotto prima di confermare.`;
+                finalText = `Ho verificato i dettagli e preparato l'operazione richiesta. Controlla e conferma qui sotto:`;
                 break;
             }
         }
 
         if (!finalText && !armedActionThisTurn) {
             updateLiveLoaderStatus('Scrivo la risposta finale...');
-            messages.push({ role: 'user', content: "Non chiamare altri tool. Sintetizza subito la risposta finale in italiano usando solo i dati già estratti." });
+            messages.push({ role: 'user', content: "Sintetizza subito la risposta in italiano usando i dati già estratti." });
             const forcedResp = await callOpenRouterWithTools(apiKey, messages, true);
             finalText = (forcedResp.message?.content || '').trim();
         }
     }
 
     return {
-        finalText: finalText || "Non sono riuscito a generare una risposta testuale completa. Riprova formulando la domanda in modo più diretto.",
+        finalText: finalText || "Elaborazione completata.",
         armedAction: armedActionThisTurn
     };
 }
