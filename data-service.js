@@ -208,7 +208,7 @@ async function loadSecureAiKey() {
                             const v = r.value;
                             if (typeof v === 'string' && v.length > 15 && !v.includes("INSERISCI")) {
                                 const isAiName = k.includes('gemini') || k.includes('openrouter') || k.includes('ai_key') || k.includes('api_key');
-                                const isAiPrefix = v.startsWith('AIza') || v.startsWith('sk-');
+                                const isAiPrefix = v.startsWith('AIza') || v.startsWith('AQ.') || v.startsWith('sk-');
                                 if (isAiName || isAiPrefix) {
                                     detectedKey = v.trim();
                                     break;

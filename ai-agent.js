@@ -1804,7 +1804,7 @@ async function runAgenticLoop(rawQuery) {
 
     const systemInstruction = buildSystemInstruction();
     const history = getCleanPersistedHistory();
-    const isGoogleKey = apiKey.startsWith("AIza");
+    const isGoogleKey = apiKey.startsWith("AIza") || apiKey.startsWith("AQ.");
     const MAX_STEPS = 6;
 
     let armedActionThisTurn = null;

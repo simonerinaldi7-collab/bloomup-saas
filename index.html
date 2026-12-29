@@ -13548,7 +13548,7 @@ async function resolveBarcodeAutonomouslyWithAi(barcode) {
         return null;
     }
 
-    const isGoogleKey = apiKey.startsWith("AIza");
+   const isGoogleKey = apiKey.startsWith("AIza") || apiKey.startsWith("AQ.");
     console.log(`🤖 [AI WEB SEARCH] Ricerca autonoma sul web per barcode: ${cleanBarcode} (Provider: ${isGoogleKey ? 'Google Gemini Native' : 'OpenRouter'})...`);
 
     const promptText = `Identifica l'articolo o prodotto associato al codice a barre EAN/UPC: ${cleanBarcode}.
@@ -13564,7 +13564,7 @@ Rispondi ESCLUSIVAMENTE con un JSON valido (senza testo extra, spiegazioni o mar
     try {
         // CASO A: Chiave Google Gemini da Supabase (AIza...) con Google Search nativo attivo
         if (isGoogleKey) {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
             const response = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
