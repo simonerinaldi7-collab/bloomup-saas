@@ -1177,7 +1177,6 @@ async function metaTool_propose_write_operation(params = {}) {
             const operator = fields.assigned_user || (typeof currentUser !== 'undefined' && currentUser ? currentUser.username : 'admin');
             const matchedCust = custs.find(c => fuzzyTokensMatch(`${c.first_name || ''} ${c.last_name || ''}`, fields.cust_name));
 
-            // Risolvi eventuale postazione da ID, nome o required_workstations del servizio
             let wsId = fields.workstation_id || null;
             if (!wsId && fields.workstation_name) {
                 const ws = workstations.find(w => fuzzyTokensMatch(w.name, fields.workstation_name));
@@ -1199,13 +1198,18 @@ async function metaTool_propose_write_operation(params = {}) {
             if (wsId) notes += ` [WS:${wsId}]`;
             meta = wsId ? { workstation_id: wsId } : {};
 
+            // Colonne esatte dello schema Supabase appointments (senza cust_id)
             payload = {
-                id: crypto.randomUUID(), salon_id: salonId,
+                id: crypto.randomUUID(),
+                salon_id: salonId,
                 cust_name: matchedCust ? `${matchedCust.first_name} ${matchedCust.last_name}`.trim() : fields.cust_name,
-                cust_id: matchedCust ? matchedCust.id : (fields.cust_id || null),
-                date: dateStr, time: timeStr, end_time: endTimeStr,
+                date: dateStr,
+                time: timeStr,
+                end_time: endTimeStr,
                 service: matchedSrv ? matchedSrv.name : fields.service,
-                price, assigned_user: operator, notes
+                price,
+                assigned_user: operator,
+                notes
             };
             const wsObj = wsId ? workstations.find(w => String(w.id) === String(wsId)) : null;
             summaryText = `Nuovo appuntamento per ${payload.cust_name} il ${dateStr} (${timeStr} - ${endTimeStr}) • ${payload.service} (€ ${price.toFixed(2)}) • Op: ${operator}` + (wsObj ? ` • Postazione: ${wsObj.name}` : '');
@@ -1226,10 +1230,12 @@ async function metaTool_propose_write_operation(params = {}) {
 
             payload = {
                 cust_name: fields.cust_name || existingRecord.cust_name,
-                cust_id: fields.cust_id !== undefined ? fields.cust_id : existingRecord.cust_id,
-                date: dateStr, time: timeStr, end_time: endTimeStr,
+                date: dateStr,
+                time: timeStr,
+                end_time: endTimeStr,
                 service: fields.service || existingRecord.service,
-                price, assigned_user: operator,
+                price,
+                assigned_user: operator,
                 notes: fields.notes !== undefined ? fields.notes : existingRecord.notes
             };
             diffHtml = buildDiffHtml(existingRecord, payload, ['cust_name', 'date', 'time', 'end_time', 'service', 'price', 'assigned_user', 'notes']);
