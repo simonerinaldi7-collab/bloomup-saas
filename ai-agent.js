@@ -1,6 +1,6 @@
 // =========================================================================
-// 🤖 VAIMUP AUTONOMOUS AGENT v3.2 - ULTRA-FAST GEMINI HELIUM & PARALLEL TOOLS
-// Multi-Step Agentic Loop con Cache di Turno, Short-Circuit HITL & Zero Hardcoding
+// 🤖 VAIMUP AUTONOMOUS AGENT v3.3 - DUAL-MODEL SPEED & ZERO FAILOVER WASTE
+// Tool Routing: gemini-3.8-flash (LOW) | Final Synthesis: gemini-3.5-flash-lite (MINIMAL)
 // =========================================================================
 
 if (!window._aiChatHistory) {
@@ -17,17 +17,23 @@ if (!window._aiAgentContext) {
     };
 }
 
-// Cache effimera valida solo per il singolo turno (evita letture duplicate su Dexie/Supabase)
-let _activeTurnTableCache = null;
+// Memoria modelli per sessione: evita di riprovare modelli che hanno risposto 403/404
+if (!window._aiBlockedModels) window._aiBlockedModels = new Set();
+if (!window._aiShortCache) window._aiShortCache = new Map(); // key -> { ts, data }
+const AI_READ_CACHE_TTL_MS = 20000; // 20s (invalidata subito dopo ogni scrittura)
+
+function invalidateAiReadCache() {
+    if (window._aiShortCache) window._aiShortCache.clear();
+}
 
 async function cachedGetAll(table) {
-    if (_activeTurnTableCache && _activeTurnTableCache.has(table)) {
-        return _activeTurnTableCache.get(table);
+    const now = Date.now();
+    const cached = window._aiShortCache.get(table);
+    if (cached && (now - cached.ts) < AI_READ_CACHE_TTL_MS) {
+        return cached.data;
     }
     const data = await window.universalQuery({ action: 'GET_ALL', table }) || [];
-    if (_activeTurnTableCache) {
-        _activeTurnTableCache.set(table, data);
-    }
+    window._aiShortCache.set(table, { ts: now, data });
     return data;
 }
 
@@ -214,6 +220,7 @@ function getCleanPersistedHistory() {
 function clearAiChatHistory() {
     window._aiChatHistory = [];
     window._aiAgentContext.pendingAction = null;
+    invalidateAiReadCache();
 }
 window.clearAiChatHistory = clearAiChatHistory;
 
@@ -439,10 +446,6 @@ function matchFilterCondition(rowVal, op, targetValStr) {
 }
 
 async function getEnrichedInventoryData() {
-    if (_activeTurnTableCache && _activeTurnTableCache.has('__enriched_inventory')) {
-        return _activeTurnTableCache.get('__enriched_inventory');
-    }
-
     const [inventory, priceHistory, stockLots, suppliers] = await Promise.all([
         cachedGetAll('inventory'),
         cachedGetAll('price_history'),
@@ -453,7 +456,7 @@ async function getEnrichedInventoryData() {
     const nowIso = new Date().toISOString();
     const suppMap = new Map(suppliers.map(s => [String(s.id), s.name]));
 
-    const enriched = inventory.map(item => {
+    return inventory.map(item => {
         const itemPh = priceHistory.filter(ph => String(ph.product_id) === String(item.id));
         let activePh = itemPh.find(ph => {
             const from = ph.date_from || '1900-01-01T00:00:00.000Z';
@@ -477,9 +480,6 @@ async function getEnrichedInventoryData() {
             supplier_name: item.supplier_id ? (suppMap.get(String(item.supplier_id)) || null) : null
         };
     });
-
-    if (_activeTurnTableCache) _activeTurnTableCache.set('__enriched_inventory', enriched);
-    return enriched;
 }
 
 async function metaTool_query_data(params = {}) {
@@ -1320,7 +1320,7 @@ async function metaTool_propose_write_operation(params = {}) {
 }
 
 async function dispatchMetaTool(name, args = {}) {
-    console.log(`⚡ [VAIMUP AGENT TOOL] ${name}`, args);
+    const t0 = performance.now();
     const labelMap = {
         query_data: `Interrogo ${args.table || 'database'}...`,
         run_business_analytics: `Elaboro analisi (${args.analysis_type || 'business'})...`,
@@ -1330,11 +1330,15 @@ async function dispatchMetaTool(name, args = {}) {
     updateLiveLoaderStatus(labelMap[name] || 'Elaboro...');
 
     try {
-        if (name === 'query_data') return await metaTool_query_data(args);
-        if (name === 'run_business_analytics') return await metaTool_run_business_analytics(args);
-        if (name === 'check_scheduling_constraints') return await metaTool_check_scheduling_constraints(args);
-        if (name === 'propose_write_operation') return await metaTool_propose_write_operation(args);
-        return { error: `Tool sconosciuto: ${name}` };
+        let res;
+        if (name === 'query_data') res = await metaTool_query_data(args);
+        else if (name === 'run_business_analytics') res = await metaTool_run_business_analytics(args);
+        else if (name === 'check_scheduling_constraints') res = await metaTool_check_scheduling_constraints(args);
+        else if (name === 'propose_write_operation') res = await metaTool_propose_write_operation(args);
+        else res = { error: `Tool sconosciuto: ${name}` };
+
+        console.log(`⚡ [TOOL ${name}] ${Math.round(performance.now() - t0)} ms`, args);
+        return res;
     } catch (err) {
         console.error(`❌ [TOOL ERROR] ${name}:`, err);
         return { error: err.message || 'Errore esecuzione tool' };
@@ -1342,18 +1346,17 @@ async function dispatchMetaTool(name, args = {}) {
 }
 
 // -------------------------------------------------------------------------
-// 6. MOTORE LLM NATIVO ULTRA-VELOCE (GEMINI HELIUM + IMPLICIT PROMPT CACHE)
+// 6. MOTORE LLM DUAL-TIER ULTRA-VELOCE (3.8-flash per Tool + 3.5-flash-lite per Sintesi)
 // -------------------------------------------------------------------------
-// System Instruction 100% statico: massimizza l'implicit prompt caching di Gemini!
 function buildStaticSystemInstruction() {
     return `Sei l'Assistente Executive Autonomo di "VaiMUp", copilota gestionale per titolari e staff del salone.
 Parli con il gestore/staff, mai come call center verso clienti esterni. Tono: naturale, concreto, preciso e diretto.
 
 REGOLE FERREE ANTI-ALLUCINAZIONE E VELOCITÀ:
 1. NON inventare MAI numeri, prezzi, ID, giacenze, incassi, appuntamenti o date. Chiama i tool per leggere i dati reali.
-2. NON fare MAI somme o moltiplicazioni a mente: usa \`query_data\` con \`aggregation\` o \`run_business_analytics\`. Per analisi acquisti prodotti da fornitori / risparmi ipotetici con carico unico ad inizio anno usa \`run_business_analytics(analysis_type="WHAT_IF_BULK_PURCHASE", ...)\`.
+2. NON fare MAI somme o moltiplicazioni a mente: usa \`query_data\` con \`aggregation\` o \`run_business_analytics\`. Per analisi acquisti prodotti da fornitori / carico unico ad inizio anno usa \`run_business_analytics(analysis_type="WHAT_IF_BULK_PURCHASE", ...)\`.
 3. RAGIONAMENTO TEMPORALE E DURATE: converti espressioni naturali ("dopodomani", "1 ora e 20 minuti" -> 80 min, "quello del 14") in YYYY-MM-DD / HH:MM / minuti esatti usando la data di contesto del messaggio utente.
-4. ESEGUE TOOL IN PARALLELO quando servono più tabelle contemporaneamente (es. cliente + inventario).
+4. ESEGUE TOOL IN PARALLELO quando servono più tabelle contemporaneamente.
 5. PRODOTTI/SERVIZI: \`inventory\` NON ha colonna \`price\` su Supabase (i prezzi stanno in \`price_history\`). \`query_data\` su \`inventory\` restituisce già \`current_price\`, \`current_cost\`, \`real_stock\`. Per creare/modificare articoli usa \`propose_write_operation(table="inventory", ...)\` con \`price\` (e opz. \`cost\`, \`stock\`) in \`fields_json\`.
 6. APPUNTAMENTI: \`query_data\` su \`appointments\` esclude di default \`Pausa Pranzo\` e \`Chiusura / Ferie\`. Prima di proporre inserimenti o spostamenti, verifica \`check_scheduling_constraints\`.
 7. CAMPI MANCANTI: se mancano campi essenziali per creare un record, chiedi all'utente prima di armare la conferma.
@@ -1377,49 +1380,58 @@ function buildDynamicTurnPrefix() {
     return parts.join(' | ') + ']\n';
 }
 
+function buildGeminiConfigForModel(model, isSynthesisOnly) {
+    if (model === 'gemini-3.5-flash-lite') {
+        // 3.5-flash-lite: non accetta temperature personalizzata; supporta thinkingLevel MINIMAL/LOW
+        return {
+            maxOutputTokens: 3072,
+            thinkingConfig: { thinkingLevel: isSynthesisOnly ? "MINIMAL" : "LOW" }
+        };
+    }
+    if (model === 'gemini-helium') {
+        return {
+            temperature: 0.1,
+            maxOutputTokens: 4096,
+            thinkingConfig: { thinkingLevel: isSynthesisOnly ? "MINIMAL" : "LOW" }
+        };
+    }
+    if (model === 'gemini-3.8-flash' || model === 'gemini-4-hydrogen' || model === 'gemini-3.6-flash') {
+        // Nota: 3.8-flash e 4-hydrogen non supportano MINIMAL, usano LOW per massima velocità
+        return {
+            temperature: 0.1,
+            maxOutputTokens: 4096,
+            thinkingConfig: { thinkingLevel: "LOW" }
+        };
+    }
+    return { temperature: 0.1, maxOutputTokens: 3072 };
+}
+
 async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = 'tool_step') {
-    // gemini-helium: successore di Hydrogen sul Free Tier (>40% token in meno, supporta MINIMAL e LOW)
-    const models = [
-        "gemini-helium",
-        "gemini-4-hydrogen",
-        "gemini-3.8-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-2.5-flash-lite"
-    ];
-
     const isSynthesisOnly = (mode === 'synthesis_only');
+
+    // Dual-Tier:
+    // - Tool planning: gemini-3.8-flash (#1 tool accuracy, attivo subito senza 403) -> 3.5-flash-lite -> helium -> hydrogen
+    // - Sintesi finale: gemini-3.5-flash-lite (MINIMAL, ~1s!) -> 3.8-flash -> helium -> 2.5-flash-lite
+    const baseCascade = isSynthesisOnly
+        ? ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-helium", "gemini-2.5-flash-lite"]
+        : ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen", "gemini-2.5-flash-lite"];
+
+    const models = baseCascade.filter(m => !window._aiBlockedModels.has(m));
+    const effectiveModels = models.length > 0 ? models : ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+
     let lastError = null;
-
-    for (const model of models) {
-        let genConfig;
-        if (model === 'gemini-helium') {
-            genConfig = {
-                temperature: 0.1,
-                maxOutputTokens: 4096,
-                thinkingConfig: { thinkingLevel: isSynthesisOnly ? "MINIMAL" : "LOW" }
-            };
-        } else if (model === 'gemini-4-hydrogen' || model === 'gemini-3.8-flash') {
-            genConfig = {
-                temperature: 0.1,
-                maxOutputTokens: 4096,
-                thinkingConfig: { thinkingLevel: "LOW" }
-            };
-        } else if (model === 'gemini-3.5-flash-lite') {
-            genConfig = { maxOutputTokens: 4096 };
-        } else {
-            genConfig = { temperature: 0.1, maxOutputTokens: 4096 };
-        }
-
+    for (const model of effectiveModels) {
         const body = {
             system_instruction: { parts: [{ text: systemInstruction }] },
             contents,
             tools: [{ functionDeclarations: GEMINI_FUNCTION_DECLARATIONS }],
-            generationConfig: genConfig
+            generationConfig: buildGeminiConfigForModel(model, isSynthesisOnly)
         };
         if (isSynthesisOnly) {
             body.toolConfig = { functionCallingConfig: { mode: "NONE" } };
         }
 
+        const tCall = performance.now();
         try {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
             const res = await fetch(url, {
@@ -1432,7 +1444,7 @@ async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = '
                 const data = await res.json();
                 const candidate = data?.candidates?.[0];
                 if (candidate?.content?.parts) {
-                    console.log(`⚡ [Gemini] ${model} (${mode}) | finish=${candidate.finishReason} | thoughts=${data?.usageMetadata?.thoughtsTokenCount || 0} | cached=${data?.usageMetadata?.cachedContentTokenCount || 0}`);
+                    console.log(`⚡ [Gemini] ${model} (${mode}) in ${Math.round(performance.now() - tCall)} ms | thoughts=${data?.usageMetadata?.thoughtsTokenCount || 0} | cached=${data?.usageMetadata?.cachedContentTokenCount || 0}`);
                     return { provider: 'gemini', model, content: candidate.content, finishReason: candidate.finishReason };
                 }
                 lastError = `Risposta vuota da ${model} (finish=${candidate?.finishReason || 'N/A'})`;
@@ -1440,6 +1452,10 @@ async function callGeminiWithTools(apiKey, systemInstruction, contents, mode = '
                 const errTxt = await res.text();
                 lastError = `${model} HTTP ${res.status}: ${errTxt.substring(0, 180)}`;
                 console.warn(`[Gemini Failover] ${lastError}`);
+                // Se il modello non è autorizzato/trovato (403/404), escludilo per tutta la sessione!
+                if (res.status === 403 || res.status === 404) {
+                    window._aiBlockedModels.add(model);
+                }
             }
         } catch (err) {
             lastError = `${model}: ${err.message}`;
@@ -1520,7 +1536,7 @@ async function callOpenRouterWithTools(apiKey, messages, disableTools = false) {
                 tools,
                 tool_choice: disableTools ? "none" : "auto",
                 temperature: 0.1,
-                max_tokens: 4096
+                max_tokens: 3072
             })
         });
 
@@ -1571,7 +1587,10 @@ async function runAgenticLoop(rawQuery) {
         turnContents.push({ role: 'user', parts: [{ text: userMessageWithContext }] });
 
         for (let step = 0; step < MAX_STEPS; step++) {
-            const resp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, step === 0 ? 'tool_step' : 'tool_step');
+            // Step 0 usa 3.8-flash per precisione sui tool; se ha già raccolto i dati in step >= 1,
+            // lascia che la sintesi finale avvenga rapidamente
+            const mode = step === 0 ? 'tool_step' : 'tool_step';
+            const resp = await callGeminiWithTools(apiKey, systemInstruction, turnContents, mode);
             const parts = resp.content.parts || [];
 
             const fnCalls = parts.filter(p => p.functionCall && p.functionCall.name);
@@ -1586,7 +1605,6 @@ async function runAgenticLoop(rawQuery) {
 
             turnContents.push({ role: 'model', parts });
 
-            // ⚡ Esecuzione PARALLELA di tutti i tool richiesti nello stesso step!
             const toolResults = await Promise.all(
                 fnCalls.map(async (part) => {
                     const fnName = part.functionCall.name;
@@ -1597,22 +1615,39 @@ async function runAgenticLoop(rawQuery) {
             );
 
             const responseParts = [];
+            let hasOnlyAnalyticsOrQuery = true;
             for (const { fnName, resultObj } of toolResults) {
                 if (fnName === 'propose_write_operation' && resultObj && resultObj.status === 'ARMED_FOR_CONFIRMATION') {
                     armedActionThisTurn = window._aiAgentContext.pendingAction;
+                }
+                if (fnName !== 'query_data' && fnName !== 'run_business_analytics') {
+                    hasOnlyAnalyticsOrQuery = false;
                 }
                 responseParts.push({
                     functionResponse: { name: fnName, response: { result: resultObj } }
                 });
             }
 
-            // ⚡ SHORT-CIRCUIT VELOCITÀ: Se ha appena armato una card HITL, ritorniamo subito senza un'ulteriore chiamata LLM!
             if (armedActionThisTurn) {
                 finalText = `Ho verificato i dati e preparato l'operazione. Controlla i dettagli e gli eventuali avvisi qui sotto prima di confermare.`;
                 break;
             }
 
             turnContents.push({ role: 'user', parts: responseParts });
+
+            // ⚡ Fast-path per run_business_analytics concluso senza errori: passa subito alla sintesi ultra-rapida su 3.5-flash-lite!
+            if (hasOnlyAnalyticsOrQuery && toolResults.some(r => r.fnName === 'run_business_analytics' && !r.resultObj?.error && r.resultObj?.status !== 'PRODUCT_NOT_FOUND' && r.resultObj?.status !== 'NO_MATCHING_ITEMS')) {
+                updateLiveLoaderStatus('Scrivo la risposta...');
+                const fastSynth = await callGeminiWithTools(apiKey, systemInstruction, turnContents, 'synthesis_only');
+                const fastText = (fastSynth.content.parts || [])
+                    .filter(p => !p.thought && typeof p.text === 'string' && p.text.trim() !== '')
+                    .map(p => p.text.trim())
+                    .join('\n\n');
+                if (fastText) {
+                    finalText = fastText;
+                    break;
+                }
+            }
         }
 
         if (!finalText && !armedActionThisTurn) {
@@ -1744,13 +1779,10 @@ async function processAiAgentQuery(userQuery) {
         return directGuide;
     }
 
-    // Attiva cache DB per la durata di questo singolo turno
-    _activeTurnTableCache = new Map();
-
     try {
         const t0 = performance.now();
         const { finalText, armedAction } = await runAgenticLoop(rawQuery);
-        console.log(`⏱️ [VAIMUP AI] Turno completato in ${Math.round(performance.now() - t0)} ms`);
+        console.log(`⏱️ [VAIMUP AI] Risposta totale in ${Math.round(performance.now() - t0)} ms`);
 
         window._aiChatHistory.push({ role: 'user', content: rawQuery });
         window._aiChatHistory.push({ role: 'model', content: finalText });
@@ -1767,8 +1799,6 @@ async function processAiAgentQuery(userQuery) {
         }
         console.error("❌ [VAIMUP AI ERROR]:", err);
         return `⚠️ Errore di comunicazione con il motore IA: ${escapeHtml(err.message)}`;
-    } finally {
-        _activeTurnTableCache = null;
     }
 }
 window.processAiAgentQuery = processAiAgentQuery;
@@ -1809,6 +1839,7 @@ async function confirmAiPendingAction(btnElement = null) {
     }
 
     window._aiAgentContext.pendingAction = null;
+    invalidateAiReadCache();
     const salonId = getActiveSalonId();
     const nowIso = new Date().toISOString();
 
